@@ -77,15 +77,15 @@ resolver çağrısı da kesilir.
 `CatalogSource` arayüzü (`src/catalog/catalog-source.ts`) ajanın katalogla tek temas noktasıdır: `listApps`, `search`
 (find_app), `getAppSummary`, `refresh`. Şimdiki uygulaması **HarvestCatalogSource**:
 
-- **Uygulama bilgisi script'te** (birincil kaynak). Uygulamanın load script'ine `SET` ile yazılır; resolver
+- **Uygulama bilgisi script'te** (birincil kaynak). Uygulamanın load script'ine `LET` ile yazılır (script tasarımcısı bunu üretir); resolver
   `get_metadata` yanıtında `appVariables` olarak döner, ajan hasatta okur:
 
   ```
-  SET vAI_Aktif='Evet';            // Hayır: ajan bu uygulamayı kullanmaz (yoksa kullanır)
-  SET vAI_Konu='Olay, Talep';      // virgülle birden çok konu
-  SET vAI_Aciklama='Olay ve talep kayıtları, çalışan izinleri.';
-  SET vAI_AnaApp='Olay Sayısı';    // aynı ölçü birden çok uygulamada: Evet (her soruda) ya da ölçü/konu adları (yalnız o kelime geçince)
-  SET vAI_Sahip='AI ekibi';
+  LET vAI_Aktif = 'Evet';          // Hayır: ajan bu uygulamayı kullanmaz (yoksa kullanır)
+  LET vAI_Konu = 'Olay, Talep';    // virgülle birden çok konu
+  LET vAI_Aciklama = 'Olay ve talep kayıtları, çalışan izinleri.';
+  LET vAI_AnaApp = 'Olay Sayısı';  // aynı ölçü birden çok uygulamada: Evet (her soruda) ya da ölçü/konu adları (yalnız o kelime geçince)
+  LET vAI_Sahip = 'AI ekibi';
   ```
 
   Adlar `catalog.variableNames` ile değiştirilebilir. Tam örnek: resolver reposundaki `test-app/qlik-test-app.qvs`.
