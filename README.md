@@ -16,7 +16,7 @@ Faz 1: bir soru **tek uygulamada** cevaplanır. Uygulamaları birleştiren sorul
 
 ```bash
 node unbundle.js qlik-ai-agent.bundle.txt qlik-ai-agent
-cd qlik-ai-agent && npm install && npm test
+cd qlik-ai-agent && npm ci && npm test     # npm ci: lock dosyasındaki sürümler (resolver ile aynı); npm install daha yeni sürüm çekebilir
 
 # Qlik/LLM olmadan (7 demo uygulama, sahte resolver):
 RESOLVER_MODE=mock npx ts-node src/main.ts        # :3100
