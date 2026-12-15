@@ -200,11 +200,14 @@ ajanı `RESOLVER_URL` ile ona bağlamak da mümkün (resolver `/ask` için LLM i
 - `src/resolver/resolver-client.ts`: HTTP + mock resolver · `src/llm/llm-client.ts`: LLM adaptörü
 - `config/default.json`, `config/prompts/uygulama-secici.txt` (repo kökündeki `uygulama-secici-prompt.md` ile aynı tutun)
 
+## Gerçek ortamda doğrulananlar
+
+- vAI_* script değişkenleri `openWithoutData` ile açılan uygulamadan okunabiliyor (2026-12-15). Uygulama veriyle yalnız
+  veriye dokunan işlemlerde (ör. örnek değer çekme) açılıyor.
+
 ## Doğrulanmamış (gerçek ortamda kontrol)
 
 - QRS `/qrs/app/full` çağrısı ve özel özellik yapısı (`customProperties[].definition.name/value`) sizin sunucuda denenmedi.
-- Resolver'ın değişken okuması (`qVariableListDef` session nesnesi, `qDefinition`) gerçek Engine'de denenmedi; uygulama
-  `openWithoutData` ile açıldığında script değişkenlerinin geldiği kontrol edilmeli.
 - Resolver `GET /apps` stream adı `qMeta.stream`'den okunuyor (resolver notu).
 - 200 uygulamada ilk hasat süresi: `harvestConcurrency` ve resolver'ın `maxOpenApps` ayarıyla birlikte ölçülmeli.
 
