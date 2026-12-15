@@ -18,11 +18,12 @@ Faz 1: bir soru **tek uygulamada** cevaplanır. Uygulamaları birleştiren sorul
 node unbundle.js qlik-ai-agent.bundle.txt qlik-ai-agent
 cd qlik-ai-agent && npm install && npm test
 
-# Qlik/LLM olmadan (6 demo uygulama, sahte resolver):
+# Qlik/LLM olmadan (7 demo uygulama, sahte resolver):
 RESOLVER_MODE=mock npx ts-node src/main.ts        # :3100
 
-# Gerçek resolver'a karşı:
-RESOLVER_URL=http://resolver-sunucu:3000 npm run build && npm start
+# Gerçek resolver'a karşı (QMC AI_Aktif kapısı için QRS adresi ve certs/ altında sertifikalar):
+RESOLVER_URL=http://resolver-sunucu:3000 QRS_URL=https://qlik-sunucu:4242 npm run build && npm start
+# kapısız (tüm uygulamalar): CATALOG_GATE=none
 ```
 
 Node 20.11+ (NestJS 11, CommonJS). Ortama özel ayarları `config/local.json`'a yazın (default.json'un üstüne birleşir;
@@ -77,7 +78,15 @@ resolver çağrısı da kesilir.
 `CatalogSource` arayüzü (`src/catalog/catalog-source.ts`) ajanın katalogla tek temas noktasıdır: `listApps`, `search`
 (find_app), `getAppSummary`, `refresh`. Şimdiki uygulaması **HarvestCatalogSource**:
 
-- **Uygulama bilgisi script'te** (birincil kaynak). Uygulamanın load script'ine `LET` ile yazılır (script tasarımcısı bunu üretir); resolver
+- **Kapı: QMC'de AI_Aktif** (`catalog.gate`, varsayılan `qrs-property`). Yalnız QMC'de `AI_Aktif = Evet` özel özelliği
+  olan uygulamalar taranır. Bunlar tek QRS çağrısıyla bulunur:
+  `GET /qrs/app/full?filter=customProperties.definition.name eq 'AI_Aktif'`, sonra değer kodda kontrol edilir. Sonuç
+  `qrs.ttlMs` (10 dk) cache'lenir. Work, QVD üretim ve kullanılmayan uygulamalar hiç açılmaz, `get_metadata` çağrılmaz.
+  Özellik adı ve kabul edilen değerler `catalog.gateProperty` ayarında. QRS okunamazsa son sonuç kullanılır. Hiç sonuç
+  yoksa hata verilir, kapı kapalı kalır. `qrs.url` (`QRS_URL`) ve sertifikalar (`certs/`) gerekir. Kapısız çalışmak için
+  `catalog.gate = "none"` (`CATALOG_GATE=none`) kullanılır; bu durumda kullanıcının gördüğü tüm uygulamalar taranır.
+  Mock modda kapı `fixtures/demo-catalog.json` içindeki `qmc` özelliklerinden okunur.
+- **Uygulama bilgisi script'te** (kapıdan geçen uygulamalar için birincil kaynak). `vAI_Aktif = 'Hayır'` uygulamayı içeriden dışlar. Uygulamanın load script'ine `LET` ile yazılır (script tasarımcısı bunu üretir); resolver
   `get_metadata` yanıtında `appVariables` olarak döner, ajan hasatta okur:
 
   ```
@@ -96,7 +105,7 @@ resolver çağrısı da kesilir.
 - **Uygulama listesi ve reload zamanları** `catalog.appListSource`:
   - `resolver` (varsayılan): resolver `GET /apps` → Engine `GetDocList`. Uygulama açmaz, kullanıcının QMC yetkisiyle döner.
     `appListTtlMs` (60 sn) cache'lenir.
-  - `qrs`: `/qrs/app/full` (servis kullanıcısının gördüğü tüm uygulamalar). GetDocList pahalı olursa. `qrs.ttlMs` cache.
+  - `qrs`: kapıdaki QRS çağrısının listesi (yalnız AI_Aktif uygulamalar, servis kullanıcısı). GetDocList pahalı olursa. `qrs.ttlMs` cache.
     Kullanıcı bazlı yetki geldiğinde liste kullanıcının erişimine ayrıca süzülmeli.
   `includeUnpublished`, `excludeStreams` ile daraltılır.
 - **Alan düzeyi + değişkenler**: resolver `get_metadata` (etiket, eş anlamlı, açıklama, örnek değerler, `appVariables`).
@@ -104,7 +113,7 @@ resolver çağrısı da kesilir.
   sırada eski bilgi kullanılır. Hasat `catalog.file`'a yazılır; yeniden başlatmada uygulamalar tekrar açılmaz.
   `fieldHarvest: background` (varsayılan) ilk isteği bekletmez (hasat bitene kadar ad/stream ile aranır), `sync` bekler,
   `off` hiç okumaz. `harvestConcurrency` eşzamanlı uygulama sayısı.
-- `requireAiFlag:false` (varsayılan): Aktif=Hayır olanlar hariç hepsi; `true`: yalnız Aktif=Evet olanlar.
+- `requireAiFlag:false` (varsayılan): kapıdan geçip `vAI_Aktif=Hayır` olmayanlar. `true`: ayrıca `vAI_Aktif=Evet` şartı.
 
 **İleride merkezi (ince) veri kataloğu servisi gelince:** aynı `CatalogSource` arayüzünü uygulayan bir HTTP istemcisi
 yazılır ve `app.module.ts`'teki `CATALOG_SOURCE` sağlayıcısı değiştirilir. Ajan mantığı (`AgentService`) değişmez.
@@ -160,7 +169,7 @@ adımıyla sınırlıdır.
 
 ## Mock mod
 
-`RESOLVER_MODE=mock`: `fixtures/demo-catalog.json`'daki 6 uygulama (`variables` = script'teki vAI_* değişkenleri).
+`RESOLVER_MODE=mock`: `fixtures/demo-catalog.json`'daki 7 uygulama (`qmc` = QMC özellikleri; QVD Üretim kapı dışı, hiç açılmaz) (`variables` = script'teki vAI_* değişkenleri).
 Ciro iki uygulamada (Satış Analizi `vAI_AnaApp=Evet`), çözüm süresi iki uygulamada (Ana_App yok → sorar), İK
 `vAI_Aktif=Hayır` (katalog dışı), Finans Bakiye değişkensiz (henüz bir şey yazılmamış hal). `ask` sahte bir cevap döner. Gerçek resolver'ı `QLIK_MODE=mock` ile çalıştırıp
 ajanı `RESOLVER_URL` ile ona bağlamak da mümkün (resolver `/ask` için LLM ister).
