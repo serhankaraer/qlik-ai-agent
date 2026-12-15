@@ -1,5 +1,5 @@
 # qlik-ai-agent bundle
-# Dosya sayısı: 34
+# Dosya sayısı: 35
 # Geri açmak için: node unbundle.js qlik-ai-agent.bundle.txt [hedef-klasör]
 
 <<<<<<<<<< BUNDLE FILE: .gitignore >>>>>>>>>>
@@ -35,7 +35,7 @@ Resolver değişmeden deterministik bir araç olarak kalır; ajan onu yalnız HT
 ```
 kullanıcı ─► qlik-ai-agent ──(GET /apps, POST /tools/get_metadata, POST /ask/stream)──► qlik-ai-resolver ─► Qlik Engine
                  │
-                 └─(isteğe bağlı) QRS /qrs/app/full → QMC açıklama + özel özellikler (Konu, Sahip, AI_Aktif, Ana_App)
+                 └─(isteğe bağlı) QRS /qrs/app/full → uygulama listesi/reload zamanı ya da QMC özellikleriyle düzeltme
 ```
 
 Faz 1: bir soru **tek uygulamada** cevaplanır. Uygulamaları birleştiren sorular sonraki faz (bkz. "Faz 2 hazırlığı").
@@ -105,20 +105,34 @@ resolver çağrısı da kesilir.
 `CatalogSource` arayüzü (`src/catalog/catalog-source.ts`) ajanın katalogla tek temas noktasıdır: `listApps`, `search`
 (find_app), `getAppSummary`, `refresh`. Şimdiki uygulaması **HarvestCatalogSource**:
 
-- Uygulama listesi: resolver `GET /apps` (Engine GetDocList; kullanıcının QMC'de erişebildikleri). `includeUnpublished`,
-  `excludeStreams` ile daraltılır.
-- QMC açıklama ve özel özellikler (`catalog.propsSource`):
-  - `none`: yok. Katalog yine çalışır: uygulama adı, stream, alan etiketleri/yorumları, değerler.
-  - `file`: `config/app-props.json` (örnek: `config/app-props.example.json`). QMC'ye yazmadan önce denemek için.
-  - `qrs`: `GET /qrs/app/full` (4242, sertifika, `X-Qlik-User` servis kullanıcısı), `ttlMs` cache. Okunamazsa uyarı
-    loglanır ve özelliksiz devam edilir.
-- Özellik adları `catalog.propNames`: **Konu**, **Sahip**, **AI_Aktif** (Hayır ise uygulama ajan dışı; `requireAiFlag:true`
-  ile yalnız Evet olanlar), **Ana_App** (aynı ölçü birden çok uygulamada varsa tercih: `Evet` her soru için, ya da ölçü/konu
-  adları, ör. `Ciro`, yalnız o kelime geçince).
-- Alan düzeyi: resolver `get_metadata` (etiket, eş anlamlı, açıklama, örnek değerler). Uygulamanın **reload zamanına göre**
-  cache'lenir ve `catalog.file`'a yazılır; yeniden başlatmada uygulamalar tekrar açılmaz. `fieldHarvest: background`
-  (varsayılan) ilk isteği bekletmez; hasat bitene kadar ad/stream/özelliklerle aranır. `harvestConcurrency` eşzamanlı
-  uygulama sayısı.
+- **Uygulama bilgisi script'te** (birincil kaynak). Uygulamanın load script'ine `SET` ile yazılır; resolver
+  `get_metadata` yanıtında `appVariables` olarak döner, ajan hasatta okur:
+
+  ```
+  SET vAI_Aktif='Evet';            // Hayır: ajan bu uygulamayı kullanmaz (yoksa kullanır)
+  SET vAI_Konu='Olay, Talep';      // virgülle birden çok konu
+  SET vAI_Aciklama='Olay ve talep kayıtları, çalışan izinleri.';
+  SET vAI_AnaApp='Olay Sayısı';    // aynı ölçü birden çok uygulamada: Evet (her soruda) ya da ölçü/konu adları (yalnız o kelime geçince)
+  SET vAI_Sahip='AI ekibi';
+  ```
+
+  Adlar `catalog.variableNames` ile değiştirilebilir. Tam örnek: resolver reposundaki `test-app/qlik-test-app.qvs`.
+- **QMC özellikleri (isteğe bağlı, üstüne yazar)** `catalog.propsSource`: `none` (varsayılan) | `file`
+  (`config/app-props.json`, örnek `config/app-props.example.json`) | `qrs` (`GET /qrs/app/full`: açıklama + özel özellikler
+  Konu, Sahip, AI_Aktif, Ana_App; adlar `catalog.propNames`). Bir değer hem script'te hem QMC/dosyada varsa QMC/dosya
+  kazanır (script'e dokunmadan düzeltmek için). QRS okunamazsa uyarı loglanır, script bilgisiyle devam edilir.
+- **Uygulama listesi ve reload zamanları** `catalog.appListSource`:
+  - `resolver` (varsayılan): resolver `GET /apps` → Engine `GetDocList`. Uygulama açmaz, kullanıcının QMC yetkisiyle döner.
+    `appListTtlMs` (60 sn) cache'lenir.
+  - `qrs`: `/qrs/app/full` (servis kullanıcısının gördüğü tüm uygulamalar). GetDocList pahalı olursa. `qrs.ttlMs` cache.
+    Kullanıcı bazlı yetki geldiğinde liste kullanıcının erişimine ayrıca süzülmeli.
+  `includeUnpublished`, `excludeStreams` ile daraltılır.
+- **Alan düzeyi + değişkenler**: resolver `get_metadata` (etiket, eş anlamlı, açıklama, örnek değerler, `appVariables`).
+  Listedeki **reload zamanı** değişmeyen uygulama yeniden okunmaz; değişen uygulama **arka planda** yeniden hasat edilir ve bu
+  sırada eski bilgi kullanılır. Hasat `catalog.file`'a yazılır; yeniden başlatmada uygulamalar tekrar açılmaz.
+  `fieldHarvest: background` (varsayılan) ilk isteği bekletmez (hasat bitene kadar ad/stream ile aranır), `sync` bekler,
+  `off` hiç okumaz. `harvestConcurrency` eşzamanlı uygulama sayısı.
+- `requireAiFlag:false` (varsayılan): Aktif=Hayır olanlar hariç hepsi; `true`: yalnız Aktif=Evet olanlar.
 
 **İleride merkezi (ince) veri kataloğu servisi gelince:** aynı `CatalogSource` arayüzünü uygulayan bir HTTP istemcisi
 yazılır ve `app.module.ts`'teki `CATALOG_SOURCE` sağlayıcısı değiştirilir. Ajan mantığı (`AgentService`) değişmez.
@@ -174,9 +188,9 @@ adımıyla sınırlıdır.
 
 ## Mock mod
 
-`RESOLVER_MODE=mock`: `fixtures/demo-catalog.json`'daki 6 uygulama. Ciro iki uygulamada (Satış Analizi Ana_App),
-çözüm süresi iki uygulamada (Ana_App yok → sorar), İK `AI_Aktif=Hayır` (katalog dışı), Finans Bakiye özelliksiz
-(QMC'ye henüz bir şey yazılmamış hal). `ask` sahte bir cevap döner. Gerçek resolver'ı `QLIK_MODE=mock` ile çalıştırıp
+`RESOLVER_MODE=mock`: `fixtures/demo-catalog.json`'daki 6 uygulama (`variables` = script'teki vAI_* değişkenleri).
+Ciro iki uygulamada (Satış Analizi `vAI_AnaApp=Evet`), çözüm süresi iki uygulamada (Ana_App yok → sorar), İK
+`vAI_Aktif=Hayır` (katalog dışı), Finans Bakiye değişkensiz (henüz bir şey yazılmamış hal). `ask` sahte bir cevap döner. Gerçek resolver'ı `QLIK_MODE=mock` ile çalıştırıp
 ajanı `RESOLVER_URL` ile ona bağlamak da mümkün (resolver `/ask` için LLM ister).
 
 ## Dosyalar
@@ -189,6 +203,8 @@ ajanı `RESOLVER_URL` ile ona bağlamak da mümkün (resolver `/ask` için LLM i
 ## Doğrulanmamış (gerçek ortamda kontrol)
 
 - QRS `/qrs/app/full` çağrısı ve özel özellik yapısı (`customProperties[].definition.name/value`) sizin sunucuda denenmedi.
+- Resolver'ın değişken okuması (`qVariableListDef` session nesnesi, `qDefinition`) gerçek Engine'de denenmedi; uygulama
+  `openWithoutData` ile açıldığında script değişkenlerinin geldiği kontrol edilmeli.
 - Resolver `GET /apps` stream adı `qMeta.stream`'den okunuyor (resolver notu).
 - 200 uygulamada ilk hasat süresi: `harvestConcurrency` ve resolver'ın `maxOpenApps` ayarıyla birlikte ölçülmeli.
 
@@ -213,14 +229,22 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
 
 <<<<<<<<<< BUNDLE FILE: config/default.json >>>>>>>>>>
 {
-  "server": { "port": 3100, "globalPrefix": "", "errorsAsHttp200": true, "bodyLimit": "2mb" },
+  "server": {
+    "port": 3100,
+    "globalPrefix": "",
+    "errorsAsHttp200": true,
+    "bodyLimit": "2mb"
+  },
   "resolver": {
     "mode": "http",
     "url": "http://localhost:3000",
     "headers": {},
     "forwardHeaders": [],
     "timeoutMs": 600000,
-    "tls": { "rejectUnauthorized": true, "caFile": null },
+    "tls": {
+      "rejectUnauthorized": true,
+      "caFile": null
+    },
     "mockFixture": "./fixtures/demo-catalog.json",
     "_aciklama": "mode: http (qlik-ai-resolver servisi) | mock (fixtures/demo-catalog.json, Qlik/LLM gerekmez). forwardHeaders: kullanıcı isteğindeki bu başlıklar resolver'a iletilir (kullanıcı bazlı yetki için takma noktası; şimdilik boş = servis kullanıcısı). Ortam: RESOLVER_MODE, RESOLVER_URL, RESOLVER_HEADERS."
   },
@@ -240,7 +264,20 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
       "timeoutMs": 30000,
       "ttlMs": 600000
     },
-    "propNames": { "topic": "Konu", "owner": "Sahip", "aiEnabled": "AI_Aktif", "preferred": "Ana_App" },
+    "propNames": {
+      "topic": "Konu",
+      "owner": "Sahip",
+      "aiEnabled": "AI_Aktif",
+      "preferred": "Ana_App"
+    },
+    "variableNames": {
+      "topic": "vAI_Konu",
+      "owner": "vAI_Sahip",
+      "aiEnabled": "vAI_Aktif",
+      "preferred": "vAI_AnaApp",
+      "description": "vAI_Aciklama"
+    },
+    "appListSource": "resolver",
     "requireAiFlag": false,
     "fieldHarvest": "background",
     "harvestConcurrency": 3,
@@ -250,8 +287,17 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
     "appListTtlMs": 60000,
     "excludeStreams": [],
     "includeUnpublished": false,
-    "weights": { "title": 3, "topic": 3, "description": 2, "stream": 1.5, "field": 2, "fieldName": 1.5, "fieldDesc": 1, "value": 1.2 },
-    "_aciklama": "propsSource: none (yalnız uygulama adı/stream/alanlar) | file (propsFile JSON, QMC'ye yazmadan denemek için; örnek: config/app-props.example.json) | qrs (QMC özel özellikleri + açıklama, /qrs/app/full, sertifikayla 4242). fieldHarvest: background (ilk istek beklemez, hasat bitene kadar ad/stream/özelliklerle aranır) | sync | off. Hasat reload zamanına göre cache'lenir ve file'a yazılır. requireAiFlag=false: AI_Aktif=Hayır olanlar hariç hepsi (özellik yoksa dahil)."
+    "weights": {
+      "title": 3,
+      "topic": 3,
+      "description": 2,
+      "stream": 1.5,
+      "field": 2,
+      "fieldName": 1.5,
+      "fieldDesc": 1,
+      "value": 1.2
+    },
+    "_aciklama": "Uygulama bilgisi birincil olarak script değişkenlerinden gelir (resolver get_metadata appVariables: vAI_Aktif, vAI_Konu, vAI_Aciklama, vAI_AnaApp, vAI_Sahip; adlar variableNames). propsSource: none | file (propsFile JSON) | qrs (QMC özel özellikleri + açıklama, /qrs/app/full): verilirse değişkenlerin üstüne yazar (QMC'den düzeltme). appListSource: resolver (Engine GetDocList; uygulama açmaz, kullanıcının yetkisiyle) | qrs (/qrs/app/full; GetDocList pahalı olursa; servis kullanıcısının gördüğü tüm uygulamalar). Reload zamanı değişen uygulama arka planda yeniden hasat edilir, bu sırada eski bilgi kullanılır. fieldHarvest: background | sync | off. requireAiFlag=false: Aktif=Hayır olanlar hariç hepsi (bilgi yoksa dahil)."
   },
   "router": {
     "minScore": 2,
@@ -270,7 +316,9 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
     "clarifyQuestion": "Bu soruyu hangi uygulamada cevaplayayım?",
     "noAppAnswer": "Bu soruyu cevaplayabilecek bir uygulama bulamadım. Konuyu (ör. satış, olay, talep) ya da uygulama adını yazar mısınız?",
     "switchedNote": "Soru \"{app}\" uygulamasında cevaplandı.",
-    "prompts": { "router": "./config/prompts/uygulama-secici.txt" }
+    "prompts": {
+      "router": "./config/prompts/uygulama-secici.txt"
+    }
   },
   "llm": {
     "url": "",
@@ -291,13 +339,20 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
     "streamPath": "",
     "disableThinking": false,
     "noThinkTag": false,
-    "tls": { "rejectUnauthorized": true, "caFile": null },
-    "steps": { "router": { "temperature": 0, "maxTokens": 300 } },
+    "tls": {
+      "rejectUnauthorized": true,
+      "caFile": null
+    },
+    "steps": {
+      "router": {
+        "temperature": 0,
+        "maxTokens": 300
+      }
+    },
     "_aciklama": "Kurum içi wrapper için örnek: requestFormat=template, requestTemplate={...}, responsePath=\"content,result\", errorPath=\"error\", errorCodePath=\"errorcode\". OpenAI uyumlu uç (vLLM vb.): requestFormat=openai, stream=true, disableThinking=true (chat_template_kwargs.enable_thinking=false). Her çağrının süresi ve ilk bayt süresi (TTFT) loglanır."
   },
   "agentLlm": null
 }
-
 <<<<<<<<<< BUNDLE END: config/default.json >>>>>>>>>>
 
 <<<<<<<<<< BUNDLE FILE: config/prompts/uygulama-secici.txt >>>>>>>>>>
@@ -322,24 +377,12 @@ SORU: {{question}}
 
 <<<<<<<<<< BUNDLE FILE: fixtures/demo-catalog.json >>>>>>>>>>
 {
- "_aciklama": "Ajan mock modu (RESOLVER_MODE=mock) için demo katalog. props/description gerçek kurulumda QRS'den (ya da propsFile'dan) gelir; mock modda bu dosyadaki değerler kullanılır. demo-finans bilerek özelliksiz (QMC'ye henüz bir şey yazılmamış durum). demo-ik AI_Aktif=Hayır (ajan kullanmaz). Ciro iki uygulamada; demo-satis Ana_App.",
+ "_aciklama": "Ajan mock modu (RESOLVER_MODE=mock) için demo katalog. variables = uygulama script'indeki SET vAI_* değişkenleri (gerçek kurulumda resolver get_metadata appVariables olarak döner). demo-finans bilerek değişkensiz (henüz bir şey yazılmamış durum). demo-ik vAI_Aktif=Hayır (ajan kullanmaz). Ciro iki uygulamada; demo-satis vAI_AnaApp=Evet.",
  "apps": {
   "demo-satis": {
    "title": "Satış Analizi",
    "stream": "Satış",
    "lastReloadTime": "2026-12-15T06:00:00Z",
-   "description": "Şirket geneli satış: ciro, adet, bölge, ürün grubu, müşteri segmenti.",
-   "props": {
-    "Konu": [
-     "Satış"
-    ],
-    "Sahip": [
-     "Satış Raporlama"
-    ],
-    "Ana_App": [
-     "Evet"
-    ]
-   },
    "fields": [
     {
      "name": "Tutar",
@@ -398,18 +441,18 @@ SORU: {{question}}
      "label": "Satış Tarihi",
      "role": "date"
     }
-   ]
+   ],
+   "variables": {
+    "vAI_Aciklama": "Şirket geneli satış: ciro, adet, bölge, ürün grubu, müşteri segmenti.",
+    "vAI_Konu": "Satış",
+    "vAI_Sahip": "Satış Raporlama",
+    "vAI_AnaApp": "Evet"
+   }
   },
   "demo-satis-bolge": {
    "title": "Bölge Satış Performansı",
    "stream": "Satış",
    "lastReloadTime": "2026-12-15T06:10:00Z",
-   "description": "Bölge ve satış temsilcisi bazında ciro ve hedef gerçekleşme.",
-   "props": {
-    "Konu": [
-     "Satış"
-    ]
-   },
    "fields": [
     {
      "name": "Tutar",
@@ -452,21 +495,16 @@ SORU: {{question}}
      "label": "Tarih",
      "role": "date"
     }
-   ]
+   ],
+   "variables": {
+    "vAI_Aciklama": "Bölge ve satış temsilcisi bazında ciro ve hedef gerçekleşme.",
+    "vAI_Konu": "Satış"
+   }
   },
   "demo-olay": {
    "title": "Olay Yönetimi",
    "stream": "Operasyon",
    "lastReloadTime": "2026-12-15T05:00:00Z",
-   "description": "Olay (incident) kayıtları: takım, statü, öncelik, çözüm süresi.",
-   "props": {
-    "Konu": [
-     "Olay"
-    ],
-    "Sahip": [
-     "Operasyon"
-    ]
-   },
    "fields": [
     {
      "name": "OlayID",
@@ -520,18 +558,17 @@ SORU: {{question}}
      "label": "Açılış Tarihi",
      "role": "date"
     }
-   ]
+   ],
+   "variables": {
+    "vAI_Aciklama": "Olay (incident) kayıtları: takım, statü, öncelik, çözüm süresi.",
+    "vAI_Konu": "Olay",
+    "vAI_Sahip": "Operasyon"
+   }
   },
   "demo-talep": {
    "title": "Müşteri Talepleri",
    "stream": "Operasyon",
    "lastReloadTime": "2026-12-15T05:30:00Z",
-   "description": "Müşteri talepleri ve şikâyetleri: kanal, talep tipi, çözüm süresi.",
-   "props": {
-    "Konu": [
-     "Talep"
-    ]
-   },
    "fields": [
     {
      "name": "TalepID",
@@ -574,20 +611,16 @@ SORU: {{question}}
      "label": "Talep Tarihi",
      "role": "date"
     }
-   ]
+   ],
+   "variables": {
+    "vAI_Aciklama": "Müşteri talepleri ve şikâyetleri: kanal, talep tipi, çözüm süresi.",
+    "vAI_Konu": "Talep"
+   }
   },
   "demo-ik": {
    "title": "İnsan Kaynakları",
    "stream": "İK",
    "lastReloadTime": "2026-12-14T22:00:00Z",
-   "props": {
-    "Konu": [
-     "İK"
-    ],
-    "AI_Aktif": [
-     "Hayır"
-    ]
-   },
    "fields": [
     {
      "name": "CalisanID",
@@ -611,7 +644,11 @@ SORU: {{question}}
       "Satış"
      ]
     }
-   ]
+   ],
+   "variables": {
+    "vAI_Konu": "İK",
+    "vAI_Aktif": "Hayır"
+   }
   },
   "demo-finans": {
    "title": "Finans Bakiye",
@@ -6895,7 +6932,7 @@ import { ForwardingUserResolver, USER_RESOLVER } from './agent/identity';
 import { AgentController } from './api/agent.controller';
 import { CATALOG_SOURCE, CatalogSource } from './catalog/catalog-source';
 import { HarvestCatalogSource } from './catalog/harvest-catalog';
-import { makePropsSource, PropsSource, StaticProps } from './catalog/props-source';
+import { makePropsSource, PropsSource, QrsProps } from './catalog/props-source';
 import { agentLlmConfig, APP_CONFIG, AppConfig } from './config/app-config';
 import { HttpLlmClient, LlmClient } from './llm/llm-client';
 import { HttpResolverClient, MockResolverClient, RESOLVER_CLIENT, ResolverClient } from './resolver/resolver-client';
@@ -6926,9 +6963,11 @@ export class AppModule {
           useFactory: (resolver: ResolverClient) => {
             if (o.catalog) return o.catalog;
             let props = o.props ?? makePropsSource(cfg.catalog);
-            // mock modda (özellik kaynağı verilmemişse) demo katalogdaki açıklama/özellikler kullanılır
-            if (!o.props && resolver instanceof MockResolverClient && cfg.catalog.propsSource === 'none') {
-              props = new StaticProps(new Map(Object.entries(resolver.fixture.apps).map(([id, a]) => [id, { description: a.description, props: a.props ?? {} }])));
+            // QRS'ten liste isteniyor ama özellikler QRS'ten değilse: liste için ayrı QRS okuyucu, özellikler yine kendi kaynağından
+            if (!o.props && cfg.catalog.appListSource === 'qrs' && props.kind !== 'qrs') {
+              const qrs = new QrsProps(cfg.catalog.qrs);
+              const own = props;
+              props = { kind: `${own.kind}+qrs-list`, load: () => own.load(), listApps: () => qrs.listApps() };
             }
             return new HarvestCatalogSource(cfg.catalog, resolver, props);
           },
@@ -7204,6 +7243,8 @@ import { AppProps, PropsSource } from './props-source';
 interface Harvested {
   lastReloadTime?: string;
   fields: CatalogField[];
+  /** Script'teki vAI_* değişkenleri */
+  vars?: Record<string, string>;
   at: string;
   error?: string;
 }
@@ -7216,6 +7257,15 @@ function prop(p: AppProps | undefined, name: string): string[] {
   if (!p) return [];
   const key = Object.keys(p.props).find((k) => normalize(k) === normalize(name));
   return key ? p.props[key].map((v) => v.trim()).filter(Boolean) : [];
+}
+
+/** Değişken değeri (ad büyük/küçük harf duyarsız); çok değerli olanlar virgül/noktalı virgülle bölünür */
+function variable(vars: Record<string, string> | undefined, name: string, multi = false): string[] {
+  if (!vars) return [];
+  const key = Object.keys(vars).find((k) => k.toLowerCase() === name.toLowerCase());
+  const v = key ? String(vars[key]).trim().replace(/^'(.*)'$/s, '$1').trim() : '';
+  if (!v) return [];
+  return multi ? v.split(/[,;]/).map((x) => x.trim()).filter(Boolean) : [v];
 }
 
 /**
@@ -7274,11 +7324,13 @@ export class HarvestCatalogSource implements CatalogSource {
   }
 
   private async userApps(user: UserContext): Promise<AppListEntry[]> {
+    // QRS listesi kullanıcıya göre değişmez (servis kullanıcısı); tek anahtar
+    if (this.cfg.appListSource === 'qrs') user = { ...user, key: '__qrs__' };
     const c = this.lists.get(user.key);
     if (c) return c;
-    const list = await this.resolver.listApps(user);
+    const list = this.cfg.appListSource === 'qrs' && this.props.listApps ? { apps: await this.props.listApps() } : await this.resolver.listApps(user);
     const excl = new Set(this.cfg.excludeStreams.map(normalize));
-    const apps = list.apps.filter((a) => (this.cfg.includeUnpublished || a.streamId) && !(a.streamName && excl.has(normalize(a.streamName))));
+    const apps = list.apps.filter((a) => (this.cfg.includeUnpublished || a.streamId || a.published) && !(a.streamName && excl.has(normalize(a.streamName))));
     this.lists.set(user.key, apps);
     return apps;
   }
@@ -7324,7 +7376,7 @@ export class HarvestCatalogSource implements CatalogSource {
             ...(f.desc ? { desc: f.desc } : {}),
             ...(f.samples?.length && f.role === 'dimension' ? { samples: f.samples.slice(0, this.cfg.samplesPerField) } : {}),
           }));
-        this.harvested.set(a.id, { lastReloadTime: md.lastReloadTime ?? a.lastReloadTime, fields, at: new Date().toISOString() });
+        this.harvested.set(a.id, { lastReloadTime: a.lastReloadTime ?? md.lastReloadTime, fields, vars: md.appVariables ?? {}, at: new Date().toISOString() });
         this.log.log(`Hasat ${a.id}: ${fields.length} alan, ${Date.now() - t0} ms`);
       } catch (e) {
         this.harvested.set(a.id, { lastReloadTime: a.lastReloadTime, fields: [], at: new Date().toISOString(), error: (e as Error).message });
@@ -7338,18 +7390,24 @@ export class HarvestCatalogSource implements CatalogSource {
 
   private toEntry(a: AppListEntry, p: AppProps | undefined): CatalogEntry {
     const n = this.cfg.propNames;
+    const vn = this.cfg.variableNames;
     const h = this.harvested.get(a.id);
-    const ai = prop(p, n.aiEnabled).map(normalize);
-    const pref = prop(p, n.preferred);
+    // birincil: script değişkenleri (hasattan; reload sonrası yeniden hasat edilene kadar eskisi); file/qrs verilirse üstüne yazar
+    const pick = (propName: string, varName: string, multi: boolean) => {
+      const fromProps = prop(p, propName);
+      return fromProps.length ? fromProps : variable(h?.vars, varName, multi);
+    };
+    const ai = pick(n.aiEnabled, vn.aiEnabled, false).map(normalize);
+    const pref = pick(n.preferred, vn.preferred, true);
     const prefYes = pref.some((v) => YES.has(normalize(v)));
     const prefFor = pref.filter((v) => !YES.has(normalize(v)) && !NO.has(normalize(v)));
     return {
       appId: a.id,
       title: a.title,
       stream: a.streamName,
-      description: p?.description || a.description,
-      topics: prop(p, n.topic),
-      owner: prop(p, n.owner)[0],
+      description: p?.description || variable(h?.vars, vn.description)[0] || a.description,
+      topics: pick(n.topic, vn.topic, true),
+      owner: pick(n.owner, vn.owner, false)[0],
       preferred: prefYes || prefFor.length > 0,
       preferredFor: prefYes ? [] : prefFor,
       aiEnabled: ai.length ? ai.some((v) => YES.has(v)) : undefined,
@@ -7364,7 +7422,7 @@ export class HarvestCatalogSource implements CatalogSource {
     const props = await this.props.load();
     const entries = (await this.userApps(user))
       .map((a) => ({ a, e: this.toEntry(a, props.get(a.id)) }))
-      .filter(({ e }) => (this.cfg.requireAiFlag ? e.aiEnabled === true : e.aiEnabled !== false));
+      .filter(({ e }) => this.allowed(e));
     const apps = entries.map((x) => x.a);
     const stale = apps.filter((a) => !this.fresh(a) && !(this.harvested.get(a.id)?.error && this.harvested.get(a.id)?.lastReloadTime === a.lastReloadTime));
     if (stale.length && this.cfg.fieldHarvest !== 'off') {
@@ -7372,8 +7430,13 @@ export class HarvestCatalogSource implements CatalogSource {
       if (this.cfg.fieldHarvest === 'sync') await all;
       else this.log.log(`${stale.length} uygulama arka planda hasat ediliyor`);
     }
-    // sync hasat bittiyse alanlar güncel olsun diye yeniden kurulur
-    return entries.map(({ a }) => this.toEntry(a, props.get(a.id)));
+    // sync hasat bittiyse alanlar ve değişkenler (vAI_Aktif dahil) güncel olsun diye yeniden kurulur
+    return entries.map(({ a }) => this.toEntry(a, props.get(a.id))).filter((e) => this.allowed(e));
+  }
+
+  /** requireAiFlag: yalnız Aktif=Evet; değilse Aktif=Hayır olanlar hariç (bilgi yoksa dahil) */
+  private allowed(e: CatalogEntry): boolean {
+    return this.cfg.requireAiFlag ? e.aiEnabled === true : e.aiEnabled !== false;
   }
 
   private doc(e: CatalogEntry): AppDoc {
@@ -7441,6 +7504,7 @@ import { Logger } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { AppConfig } from '../config/app-config';
+import type { AppListEntry } from '../resolver/resolver-client';
 import { httpRequest, makeAgent } from '../util/http';
 
 /** Uygulamanın QMC açıklaması ve özel özellikleri (ad → değerler) */
@@ -7453,6 +7517,8 @@ export interface PropsSource {
   readonly kind: string;
   /** appId → özellikler. Hata olursa boş döner (katalog özelliksiz çalışır). */
   load(): Promise<Map<string, AppProps>>;
+  /** Uygulama listesi ve reload zamanları (yalnız QRS; catalog.appListSource=qrs) */
+  listApps?(): Promise<AppListEntry[]>;
 }
 
 export class NoProps implements PropsSource {
@@ -7498,7 +7564,7 @@ export class FileProps implements PropsSource {
 export class QrsProps implements PropsSource {
   readonly kind = 'qrs';
   private readonly log = new Logger('QRS');
-  private cache?: { at: number; map: Map<string, AppProps> };
+  private cache?: { at: number; map: Map<string, AppProps>; apps: AppListEntry[] };
   private agent;
 
   constructor(private readonly cfg: AppConfig['catalog']['qrs']) {
@@ -7513,7 +7579,16 @@ export class QrsProps implements PropsSource {
   }
 
   async load() {
-    if (this.cache && Date.now() - this.cache.at < this.cfg.ttlMs) return this.cache.map;
+    return (await this.fetch()).map;
+  }
+
+  /** Uygulama listesi + reload zamanları (GetDocList yerine; servis kullanıcısının gördükleri) */
+  async listApps() {
+    return (await this.fetch(true)).apps;
+  }
+
+  private async fetch(strict = false): Promise<{ map: Map<string, AppProps>; apps: AppListEntry[] }> {
+    if (this.cache && Date.now() - this.cache.at < this.cfg.ttlMs) return this.cache;
     const xrf = Math.random().toString(36).slice(2, 10).padEnd(8, '0') + Math.random().toString(36).slice(2, 10).padEnd(8, '0');
     const url = `${this.cfg.url.replace(/\/+$/, '')}/qrs/app/full?xrfkey=${xrf}`;
     try {
@@ -7527,13 +7602,16 @@ export class QrsProps implements PropsSource {
         timeoutMs: this.cfg.timeoutMs,
       });
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      const map = parseQrsApps(JSON.parse(r.text));
-      this.cache = { at: Date.now(), map };
-      this.log.log(`QRS: ${map.size} uygulama özelliği okundu`);
-      return map;
+      const list = JSON.parse(r.text);
+      const map = parseQrsApps(list);
+      this.cache = { at: Date.now(), map, apps: parseQrsAppList(list) };
+      this.log.log(`QRS: ${map.size} uygulama okundu`);
+      return this.cache;
     } catch (e) {
-      this.log.warn(`QRS okunamadı, katalog özelliksiz devam ediyor: ${(e as Error).message}`);
-      return this.cache?.map ?? new Map<string, AppProps>();
+      this.log.warn(`QRS okunamadı: ${(e as Error).message}`);
+      if (this.cache) return this.cache;
+      if (strict) throw e;
+      return { map: new Map<string, AppProps>(), apps: [] };
     }
   }
 }
@@ -7551,6 +7629,20 @@ export function parseQrsApps(list: any[]): Map<string, AppProps> {
     map.set(String(a.id), { description: a.description || undefined, props });
   }
   return map;
+}
+
+/** /qrs/app/full → uygulama listesi (id, ad, stream, yayın, son reload) */
+export function parseQrsAppList(list: any[]): AppListEntry[] {
+  return (Array.isArray(list) ? list : [])
+    .filter((a) => a?.id)
+    .map((a) => ({
+      id: String(a.id),
+      title: String(a.name ?? a.id),
+      streamId: a.stream?.id ? String(a.stream.id) : undefined,
+      streamName: a.stream?.name ? String(a.stream.name) : undefined,
+      published: a.published === true || !!a.stream?.id,
+      lastReloadTime: a.lastReloadTime || undefined,
+    }));
 }
 
 export function makePropsSource(cfg: AppConfig['catalog']): PropsSource {
@@ -7680,8 +7772,15 @@ export interface AppConfig {
       timeoutMs: number;
       ttlMs: number;
     };
-    /** QMC özel özellik adları */
+    /** QMC özel özellik adları (propsSource file/qrs) */
     propNames: { topic: string; owner: string; aiEnabled: string; preferred: string };
+    /** Script değişkeni adları (resolver get_metadata appVariables). Birincil kaynak; file/qrs varsa onların değeri üstüne yazar. */
+    variableNames: { topic: string; owner: string; aiEnabled: string; preferred: string; description: string };
+    /**
+     * Uygulama listesi ve reload zamanları nereden: resolver (Engine GetDocList, uygulama açmaz, kullanıcı yetkisiyle)
+     * | qrs (/qrs/app/full, servis kullanıcısı; GetDocList pahalı olursa)
+     */
+    appListSource: 'resolver' | 'qrs';
     /** true: yalnızca AI_Aktif=Evet olan uygulamalar; false: AI_Aktif=Hayır olanlar hariç hepsi (özellik yoksa dahil) */
     requireAiFlag: boolean;
     /** Alan düzeyinde hasat (get_metadata): background | sync | off */
@@ -7763,6 +7862,7 @@ export function loadConfig(root = process.cwd()): AppConfig {
   if (env.CATALOG_PROPS_SOURCE) cfg.catalog.propsSource = env.CATALOG_PROPS_SOURCE as AppConfig['catalog']['propsSource'];
   if (env.CATALOG_FILE !== undefined) cfg.catalog.file = env.CATALOG_FILE;
   if (env.QRS_URL) cfg.catalog.qrs.url = env.QRS_URL;
+  if (env.CATALOG_APP_LIST_SOURCE) cfg.catalog.appListSource = env.CATALOG_APP_LIST_SOURCE as AppConfig['catalog']['appListSource'];
   if (env.ROUTER_LLM) cfg.router.llm = env.ROUTER_LLM as AppConfig['router']['llm'];
 
   if (env.LLM_URL) cfg.llm.url = env.LLM_URL;
@@ -8189,6 +8289,8 @@ export interface AppMetadata {
   appId: string;
   appTitle?: string;
   lastReloadTime?: string;
+  /** Script'teki vAI_* değişkenleri (resolver get_metadata appVariables) */
+  appVariables?: Record<string, string>;
   fields: SlimField[];
 }
 
@@ -8272,7 +8374,7 @@ export class HttpResolverClient implements ResolverClient {
 
   async getMetadata(user: UserContext, appId: string, includeSamples: boolean): Promise<AppMetadata> {
     const j = await this.call(user, 'POST', 'tools/get_metadata', { appId, includeSamples }, 'get_metadata');
-    return { appId: j.appId ?? appId, appTitle: j.appTitle, lastReloadTime: j.lastReloadTime, fields: j.fields ?? [] };
+    return { appId: j.appId ?? appId, appTitle: j.appTitle, lastReloadTime: j.lastReloadTime, appVariables: j.appVariables ?? {}, fields: j.fields ?? [] };
   }
 
   async ask(user: UserContext, input: AskInput, opts: { signal?: AbortSignal; onEvent?: (e: Json) => void }): Promise<Json> {
@@ -8317,8 +8419,8 @@ export interface MockFixture {
       title: string;
       stream?: string;
       lastReloadTime: string;
-      description?: string;
-      props?: Record<string, string[]>;
+      /** Script değişkenleri (vAI_Aktif, vAI_Konu, vAI_Aciklama, vAI_AnaApp, vAI_Sahip) */
+      variables?: Record<string, string>;
       fields: SlimField[];
     }
   >;
@@ -8352,7 +8454,7 @@ export class MockResolverClient implements ResolverClient {
     this.calls.push({ op: 'getMetadata', appId });
     const a = this.fixture.apps[appId];
     if (!a) throw new ToolError('APP_NOT_FOUND', `Uygulama bulunamadı veya erişim yok: ${appId}`);
-    return { appId, appTitle: a.title, lastReloadTime: a.lastReloadTime, fields: a.fields };
+    return { appId, appTitle: a.title, lastReloadTime: a.lastReloadTime, appVariables: a.variables ?? {}, fields: a.fields };
   }
 
   async ask(_u: UserContext, input: AskInput, opts: { onEvent?: (e: Json) => void }): Promise<Json> {
@@ -9164,6 +9266,84 @@ describe('QRS', () => {
 });
 
 <<<<<<<<<< BUNDLE END: test/clients.spec.ts >>>>>>>>>>
+
+<<<<<<<<<< BUNDLE FILE: test/harvest-catalog.spec.ts >>>>>>>>>>
+import * as path from 'path';
+import { HarvestCatalogSource } from '../src/catalog/harvest-catalog';
+import { parseQrsAppList, StaticProps } from '../src/catalog/props-source';
+import { loadConfig } from '../src/config/app-config';
+import { AppListEntry, AppMetadata, ResolverClient } from '../src/resolver/resolver-client';
+
+class StubResolver implements ResolverClient {
+  readonly kind = 'mock' as const;
+  apps: AppListEntry[] = [{ id: 'a1', title: 'Olaylar', streamId: 's', streamName: 'Op', lastReloadTime: 'r1' }];
+  vars: Record<string, string> = { vAI_Konu: 'Olay, Talep', vAI_Aktif: 'Evet', vAI_AnaApp: 'Olay Sayısı', vAI_Aciklama: 'Olay kayıtları' };
+  metaCalls = 0;
+  release?: () => void;
+  async listApps() {
+    return { streams: [], apps: this.apps };
+  }
+  async getMetadata(_u: unknown, appId: string): Promise<AppMetadata> {
+    this.metaCalls++;
+    if (this.release) await new Promise<void>((ok) => (this.release = ok));
+    return { appId, lastReloadTime: 'x', appVariables: { ...this.vars }, fields: [{ name: 'OlayID', label: 'Olay Sayısı', role: 'measure' }] };
+  }
+  async ask() {
+    return {};
+  }
+}
+
+const cfg = () => {
+  const c = loadConfig(path.join(__dirname, '..')).catalog;
+  return { ...c, file: '', fieldHarvest: 'sync' as const, appListTtlMs: 1 };
+};
+const U = { key: 'u', headers: {} };
+
+describe('hasat kataloğu: script değişkenleri', () => {
+  it('vAI_* değişkenleri konu/açıklama/Ana_App olur; file/qrs özelliği üstüne yazar', async () => {
+    const r = new StubResolver();
+    const cat = new HarvestCatalogSource(cfg(), r, new StaticProps(new Map()));
+    const [e] = await cat.listApps(U);
+    expect(e).toMatchObject({ topics: ['Olay', 'Talep'], description: 'Olay kayıtları', aiEnabled: true, preferred: true, preferredFor: ['Olay Sayısı'] });
+    const over = new HarvestCatalogSource(cfg(), r, new StaticProps(new Map([['a1', { description: 'QMC açıklaması', props: { Konu: ['Destek'] } }]])));
+    expect((await over.listApps(U))[0]).toMatchObject({ topics: ['Destek'], description: 'QMC açıklaması' });
+  });
+
+  it('vAI_Aktif=Hayır uygulamayı dışarıda bırakır (hasattan sonra)', async () => {
+    const r = new StubResolver();
+    r.vars = { vAI_Aktif: 'Hayır' };
+    const cat = new HarvestCatalogSource(cfg(), r, new StaticProps(new Map()));
+    expect(await cat.listApps(U)).toHaveLength(0);
+  });
+
+  it('reload zamanı değişince arka planda yeniden hasat; bu sırada eski bilgi kullanılır', async () => {
+    const r = new StubResolver();
+    const c = { ...cfg(), fieldHarvest: 'background' as const };
+    const cat = new HarvestCatalogSource(c, r, new StaticProps(new Map()));
+    await cat.listApps(U);
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect((await cat.listApps(U))[0].topics).toEqual(['Olay', 'Talep']);
+    expect(r.metaCalls).toBe(1);
+    r.apps = [{ ...r.apps[0], lastReloadTime: 'r2' }];
+    await new Promise((ok) => setTimeout(ok, 5));
+    r.vars = { vAI_Konu: 'Yeni' };
+    r.release = () => undefined; // hasat bekletilir
+    const stale = (await cat.listApps(U))[0];
+    expect(stale).toMatchObject({ topics: ['Olay', 'Talep'], harvested: false });
+    r.release!();
+    r.release = undefined;
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect((await cat.listApps(U))[0]).toMatchObject({ topics: ['Yeni'], harvested: true });
+  });
+
+  it('QRS uygulama listesi (appListSource=qrs)', () => {
+    expect(parseQrsAppList([{ id: 'a', name: 'X', stream: { id: 's', name: 'S' }, published: true, lastReloadTime: '2026-12-15T06:00:00.000Z' }])).toEqual([
+      { id: 'a', title: 'X', streamId: 's', streamName: 'S', published: true, lastReloadTime: '2026-12-15T06:00:00.000Z' },
+    ]);
+  });
+});
+
+<<<<<<<<<< BUNDLE END: test/harvest-catalog.spec.ts >>>>>>>>>>
 
 <<<<<<<<<< BUNDLE FILE: tsconfig.build.json >>>>>>>>>>
 {
