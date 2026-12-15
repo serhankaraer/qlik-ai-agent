@@ -7,7 +7,7 @@ Resolver değişmeden deterministik bir araç olarak kalır; ajan onu yalnız HT
 ```
 kullanıcı ─► qlik-ai-agent ──(GET /apps, POST /tools/get_metadata, POST /ask/stream)──► qlik-ai-resolver ─► Qlik Engine
                  │
-                 └─(isteğe bağlı) QRS /qrs/app/full → QMC açıklama + özel özellikler (Konu, Sahip, AI_Aktif, Ana_App)
+                 └─(isteğe bağlı) QRS /qrs/app/full → uygulama listesi/reload zamanı ya da QMC özellikleriyle düzeltme
 ```
 
 Faz 1: bir soru **tek uygulamada** cevaplanır. Uygulamaları birleştiren sorular sonraki faz (bkz. "Faz 2 hazırlığı").
@@ -77,20 +77,34 @@ resolver çağrısı da kesilir.
 `CatalogSource` arayüzü (`src/catalog/catalog-source.ts`) ajanın katalogla tek temas noktasıdır: `listApps`, `search`
 (find_app), `getAppSummary`, `refresh`. Şimdiki uygulaması **HarvestCatalogSource**:
 
-- Uygulama listesi: resolver `GET /apps` (Engine GetDocList; kullanıcının QMC'de erişebildikleri). `includeUnpublished`,
-  `excludeStreams` ile daraltılır.
-- QMC açıklama ve özel özellikler (`catalog.propsSource`):
-  - `none`: yok. Katalog yine çalışır: uygulama adı, stream, alan etiketleri/yorumları, değerler.
-  - `file`: `config/app-props.json` (örnek: `config/app-props.example.json`). QMC'ye yazmadan önce denemek için.
-  - `qrs`: `GET /qrs/app/full` (4242, sertifika, `X-Qlik-User` servis kullanıcısı), `ttlMs` cache. Okunamazsa uyarı
-    loglanır ve özelliksiz devam edilir.
-- Özellik adları `catalog.propNames`: **Konu**, **Sahip**, **AI_Aktif** (Hayır ise uygulama ajan dışı; `requireAiFlag:true`
-  ile yalnız Evet olanlar), **Ana_App** (aynı ölçü birden çok uygulamada varsa tercih: `Evet` her soru için, ya da ölçü/konu
-  adları, ör. `Ciro`, yalnız o kelime geçince).
-- Alan düzeyi: resolver `get_metadata` (etiket, eş anlamlı, açıklama, örnek değerler). Uygulamanın **reload zamanına göre**
-  cache'lenir ve `catalog.file`'a yazılır; yeniden başlatmada uygulamalar tekrar açılmaz. `fieldHarvest: background`
-  (varsayılan) ilk isteği bekletmez; hasat bitene kadar ad/stream/özelliklerle aranır. `harvestConcurrency` eşzamanlı
-  uygulama sayısı.
+- **Uygulama bilgisi script'te** (birincil kaynak). Uygulamanın load script'ine `SET` ile yazılır; resolver
+  `get_metadata` yanıtında `appVariables` olarak döner, ajan hasatta okur:
+
+  ```
+  SET vAI_Aktif='Evet';            // Hayır: ajan bu uygulamayı kullanmaz (yoksa kullanır)
+  SET vAI_Konu='Olay, Talep';      // virgülle birden çok konu
+  SET vAI_Aciklama='Olay ve talep kayıtları, çalışan izinleri.';
+  SET vAI_AnaApp='Olay Sayısı';    // aynı ölçü birden çok uygulamada: Evet (her soruda) ya da ölçü/konu adları (yalnız o kelime geçince)
+  SET vAI_Sahip='AI ekibi';
+  ```
+
+  Adlar `catalog.variableNames` ile değiştirilebilir. Tam örnek: resolver reposundaki `test-app/qlik-test-app.qvs`.
+- **QMC özellikleri (isteğe bağlı, üstüne yazar)** `catalog.propsSource`: `none` (varsayılan) | `file`
+  (`config/app-props.json`, örnek `config/app-props.example.json`) | `qrs` (`GET /qrs/app/full`: açıklama + özel özellikler
+  Konu, Sahip, AI_Aktif, Ana_App; adlar `catalog.propNames`). Bir değer hem script'te hem QMC/dosyada varsa QMC/dosya
+  kazanır (script'e dokunmadan düzeltmek için). QRS okunamazsa uyarı loglanır, script bilgisiyle devam edilir.
+- **Uygulama listesi ve reload zamanları** `catalog.appListSource`:
+  - `resolver` (varsayılan): resolver `GET /apps` → Engine `GetDocList`. Uygulama açmaz, kullanıcının QMC yetkisiyle döner.
+    `appListTtlMs` (60 sn) cache'lenir.
+  - `qrs`: `/qrs/app/full` (servis kullanıcısının gördüğü tüm uygulamalar). GetDocList pahalı olursa. `qrs.ttlMs` cache.
+    Kullanıcı bazlı yetki geldiğinde liste kullanıcının erişimine ayrıca süzülmeli.
+  `includeUnpublished`, `excludeStreams` ile daraltılır.
+- **Alan düzeyi + değişkenler**: resolver `get_metadata` (etiket, eş anlamlı, açıklama, örnek değerler, `appVariables`).
+  Listedeki **reload zamanı** değişmeyen uygulama yeniden okunmaz; değişen uygulama **arka planda** yeniden hasat edilir ve bu
+  sırada eski bilgi kullanılır. Hasat `catalog.file`'a yazılır; yeniden başlatmada uygulamalar tekrar açılmaz.
+  `fieldHarvest: background` (varsayılan) ilk isteği bekletmez (hasat bitene kadar ad/stream ile aranır), `sync` bekler,
+  `off` hiç okumaz. `harvestConcurrency` eşzamanlı uygulama sayısı.
+- `requireAiFlag:false` (varsayılan): Aktif=Hayır olanlar hariç hepsi; `true`: yalnız Aktif=Evet olanlar.
 
 **İleride merkezi (ince) veri kataloğu servisi gelince:** aynı `CatalogSource` arayüzünü uygulayan bir HTTP istemcisi
 yazılır ve `app.module.ts`'teki `CATALOG_SOURCE` sağlayıcısı değiştirilir. Ajan mantığı (`AgentService`) değişmez.
@@ -146,9 +160,9 @@ adımıyla sınırlıdır.
 
 ## Mock mod
 
-`RESOLVER_MODE=mock`: `fixtures/demo-catalog.json`'daki 6 uygulama. Ciro iki uygulamada (Satış Analizi Ana_App),
-çözüm süresi iki uygulamada (Ana_App yok → sorar), İK `AI_Aktif=Hayır` (katalog dışı), Finans Bakiye özelliksiz
-(QMC'ye henüz bir şey yazılmamış hal). `ask` sahte bir cevap döner. Gerçek resolver'ı `QLIK_MODE=mock` ile çalıştırıp
+`RESOLVER_MODE=mock`: `fixtures/demo-catalog.json`'daki 6 uygulama (`variables` = script'teki vAI_* değişkenleri).
+Ciro iki uygulamada (Satış Analizi `vAI_AnaApp=Evet`), çözüm süresi iki uygulamada (Ana_App yok → sorar), İK
+`vAI_Aktif=Hayır` (katalog dışı), Finans Bakiye değişkensiz (henüz bir şey yazılmamış hal). `ask` sahte bir cevap döner. Gerçek resolver'ı `QLIK_MODE=mock` ile çalıştırıp
 ajanı `RESOLVER_URL` ile ona bağlamak da mümkün (resolver `/ask` için LLM ister).
 
 ## Dosyalar
@@ -161,5 +175,7 @@ ajanı `RESOLVER_URL` ile ona bağlamak da mümkün (resolver `/ask` için LLM i
 ## Doğrulanmamış (gerçek ortamda kontrol)
 
 - QRS `/qrs/app/full` çağrısı ve özel özellik yapısı (`customProperties[].definition.name/value`) sizin sunucuda denenmedi.
+- Resolver'ın değişken okuması (`qVariableListDef` session nesnesi, `qDefinition`) gerçek Engine'de denenmedi; uygulama
+  `openWithoutData` ile açıldığında script değişkenlerinin geldiği kontrol edilmeli.
 - Resolver `GET /apps` stream adı `qMeta.stream`'den okunuyor (resolver notu).
 - 200 uygulamada ilk hasat süresi: `harvestConcurrency` ve resolver'ın `maxOpenApps` ayarıyla birlikte ölçülmeli.
