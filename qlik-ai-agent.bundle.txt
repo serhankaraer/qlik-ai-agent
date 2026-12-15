@@ -46,11 +46,12 @@ Faz 1: bir soru **tek uygulamada** cevaplanır. Uygulamaları birleştiren sorul
 node unbundle.js qlik-ai-agent.bundle.txt qlik-ai-agent
 cd qlik-ai-agent && npm install && npm test
 
-# Qlik/LLM olmadan (6 demo uygulama, sahte resolver):
+# Qlik/LLM olmadan (7 demo uygulama, sahte resolver):
 RESOLVER_MODE=mock npx ts-node src/main.ts        # :3100
 
-# Gerçek resolver'a karşı:
-RESOLVER_URL=http://resolver-sunucu:3000 npm run build && npm start
+# Gerçek resolver'a karşı (QMC AI_Aktif kapısı için QRS adresi ve certs/ altında sertifikalar):
+RESOLVER_URL=http://resolver-sunucu:3000 QRS_URL=https://qlik-sunucu:4242 npm run build && npm start
+# kapısız (tüm uygulamalar): CATALOG_GATE=none
 ```
 
 Node 20.11+ (NestJS 11, CommonJS). Ortama özel ayarları `config/local.json`'a yazın (default.json'un üstüne birleşir;
@@ -105,7 +106,15 @@ resolver çağrısı da kesilir.
 `CatalogSource` arayüzü (`src/catalog/catalog-source.ts`) ajanın katalogla tek temas noktasıdır: `listApps`, `search`
 (find_app), `getAppSummary`, `refresh`. Şimdiki uygulaması **HarvestCatalogSource**:
 
-- **Uygulama bilgisi script'te** (birincil kaynak). Uygulamanın load script'ine `LET` ile yazılır (script tasarımcısı bunu üretir); resolver
+- **Kapı: QMC'de AI_Aktif** (`catalog.gate`, varsayılan `qrs-property`). Yalnız QMC'de `AI_Aktif = Evet` özel özelliği
+  olan uygulamalar taranır. Bunlar tek QRS çağrısıyla bulunur:
+  `GET /qrs/app/full?filter=customProperties.definition.name eq 'AI_Aktif'`, sonra değer kodda kontrol edilir. Sonuç
+  `qrs.ttlMs` (10 dk) cache'lenir. Work, QVD üretim ve kullanılmayan uygulamalar hiç açılmaz, `get_metadata` çağrılmaz.
+  Özellik adı ve kabul edilen değerler `catalog.gateProperty` ayarında. QRS okunamazsa son sonuç kullanılır. Hiç sonuç
+  yoksa hata verilir, kapı kapalı kalır. `qrs.url` (`QRS_URL`) ve sertifikalar (`certs/`) gerekir. Kapısız çalışmak için
+  `catalog.gate = "none"` (`CATALOG_GATE=none`) kullanılır; bu durumda kullanıcının gördüğü tüm uygulamalar taranır.
+  Mock modda kapı `fixtures/demo-catalog.json` içindeki `qmc` özelliklerinden okunur.
+- **Uygulama bilgisi script'te** (kapıdan geçen uygulamalar için birincil kaynak). `vAI_Aktif = 'Hayır'` uygulamayı içeriden dışlar. Uygulamanın load script'ine `LET` ile yazılır (script tasarımcısı bunu üretir); resolver
   `get_metadata` yanıtında `appVariables` olarak döner, ajan hasatta okur:
 
   ```
@@ -124,7 +133,7 @@ resolver çağrısı da kesilir.
 - **Uygulama listesi ve reload zamanları** `catalog.appListSource`:
   - `resolver` (varsayılan): resolver `GET /apps` → Engine `GetDocList`. Uygulama açmaz, kullanıcının QMC yetkisiyle döner.
     `appListTtlMs` (60 sn) cache'lenir.
-  - `qrs`: `/qrs/app/full` (servis kullanıcısının gördüğü tüm uygulamalar). GetDocList pahalı olursa. `qrs.ttlMs` cache.
+  - `qrs`: kapıdaki QRS çağrısının listesi (yalnız AI_Aktif uygulamalar, servis kullanıcısı). GetDocList pahalı olursa. `qrs.ttlMs` cache.
     Kullanıcı bazlı yetki geldiğinde liste kullanıcının erişimine ayrıca süzülmeli.
   `includeUnpublished`, `excludeStreams` ile daraltılır.
 - **Alan düzeyi + değişkenler**: resolver `get_metadata` (etiket, eş anlamlı, açıklama, örnek değerler, `appVariables`).
@@ -132,7 +141,7 @@ resolver çağrısı da kesilir.
   sırada eski bilgi kullanılır. Hasat `catalog.file`'a yazılır; yeniden başlatmada uygulamalar tekrar açılmaz.
   `fieldHarvest: background` (varsayılan) ilk isteği bekletmez (hasat bitene kadar ad/stream ile aranır), `sync` bekler,
   `off` hiç okumaz. `harvestConcurrency` eşzamanlı uygulama sayısı.
-- `requireAiFlag:false` (varsayılan): Aktif=Hayır olanlar hariç hepsi; `true`: yalnız Aktif=Evet olanlar.
+- `requireAiFlag:false` (varsayılan): kapıdan geçip `vAI_Aktif=Hayır` olmayanlar. `true`: ayrıca `vAI_Aktif=Evet` şartı.
 
 **İleride merkezi (ince) veri kataloğu servisi gelince:** aynı `CatalogSource` arayüzünü uygulayan bir HTTP istemcisi
 yazılır ve `app.module.ts`'teki `CATALOG_SOURCE` sağlayıcısı değiştirilir. Ajan mantığı (`AgentService`) değişmez.
@@ -188,7 +197,7 @@ adımıyla sınırlıdır.
 
 ## Mock mod
 
-`RESOLVER_MODE=mock`: `fixtures/demo-catalog.json`'daki 6 uygulama (`variables` = script'teki vAI_* değişkenleri).
+`RESOLVER_MODE=mock`: `fixtures/demo-catalog.json`'daki 7 uygulama (`qmc` = QMC özellikleri; QVD Üretim kapı dışı, hiç açılmaz) (`variables` = script'teki vAI_* değişkenleri).
 Ciro iki uygulamada (Satış Analizi `vAI_AnaApp=Evet`), çözüm süresi iki uygulamada (Ana_App yok → sorar), İK
 `vAI_Aktif=Hayır` (katalog dışı), Finans Bakiye değişkensiz (henüz bir şey yazılmamış hal). `ask` sahte bir cevap döner. Gerçek resolver'ı `QLIK_MODE=mock` ile çalıştırıp
 ajanı `RESOLVER_URL` ile ona bağlamak da mümkün (resolver `/ask` için LLM ister).
@@ -252,6 +261,13 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
     "_aciklama": "mode: http (qlik-ai-resolver servisi) | mock (fixtures/demo-catalog.json, Qlik/LLM gerekmez). forwardHeaders: kullanıcı isteğindeki bu başlıklar resolver'a iletilir (kullanıcı bazlı yetki için takma noktası; şimdilik boş = servis kullanıcısı). Ortam: RESOLVER_MODE, RESOLVER_URL, RESOLVER_HEADERS."
   },
   "catalog": {
+    "gate": "qrs-property",
+    "gateProperty": {
+      "name": "AI_Aktif",
+      "values": [
+        "Evet"
+      ]
+    },
     "propsSource": "none",
     "propsFile": "./config/app-props.json",
     "qrs": {
@@ -300,7 +316,7 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
       "fieldDesc": 1,
       "value": 1.2
     },
-    "_aciklama": "Uygulama bilgisi birincil olarak script değişkenlerinden gelir (resolver get_metadata appVariables: vAI_Aktif, vAI_Konu, vAI_Aciklama, vAI_AnaApp, vAI_Sahip; adlar variableNames). propsSource: none | file (propsFile JSON) | qrs (QMC özel özellikleri + açıklama, /qrs/app/full): verilirse değişkenlerin üstüne yazar (QMC'den düzeltme). appListSource: resolver (Engine GetDocList; uygulama açmaz, kullanıcının yetkisiyle) | qrs (/qrs/app/full; GetDocList pahalı olursa; servis kullanıcısının gördüğü tüm uygulamalar). Reload zamanı değişen uygulama arka planda yeniden hasat edilir, bu sırada eski bilgi kullanılır. fieldHarvest: background | sync | off. requireAiFlag=false: Aktif=Hayır olanlar hariç hepsi (bilgi yoksa dahil)."
+    "_aciklama": "Kapı (gate): qrs-property (varsayılan) ise yalnız QMC'de AI_Aktif=Evet özel özelliği olan uygulamalar taranır (tek QRS çağrısı, qrs.url gerekli; diğer uygulamalar hiç açılmaz); none ise kullanıcının gördüğü tüm uygulamalar. Kapıdan geçen uygulamanın geri kalan bilgisi script değişkenlerinden gelir (resolver get_metadata appVariables: vAI_Aktif, vAI_Konu, vAI_Aciklama, vAI_AnaApp, vAI_Sahip; adlar variableNames); vAI_Aktif=Hayır uygulama içinden dışlar. propsSource: none | file | qrs: verilirse değişkenlerin üstüne yazar. appListSource: resolver (Engine GetDocList; uygulama açmaz, kullanıcının yetkisiyle) | qrs (kapıdaki QRS çağrısının listesi; servis kullanıcısı). Reload zamanı değişen uygulama arka planda yeniden hasat edilir, bu sırada eski bilgi kullanılır. fieldHarvest: background | sync | off. requireAiFlag=true: ayrıca vAI_Aktif=Evet şartı."
   },
   "router": {
     "minScore": 2,
@@ -380,7 +396,7 @@ SORU: {{question}}
 
 <<<<<<<<<< BUNDLE FILE: fixtures/demo-catalog.json >>>>>>>>>>
 {
- "_aciklama": "Ajan mock modu (RESOLVER_MODE=mock) için demo katalog. variables = uygulama script'indeki SET vAI_* değişkenleri (gerçek kurulumda resolver get_metadata appVariables olarak döner). demo-finans bilerek değişkensiz (henüz bir şey yazılmamış durum). demo-ik vAI_Aktif=Hayır (ajan kullanmaz). Ciro iki uygulamada; demo-satis vAI_AnaApp=Evet.",
+ "_aciklama": "Ajan mock modu (RESOLVER_MODE=mock) için demo katalog. qmc = QMC özel özellikleri (kapı: AI_Aktif=Evet olanlar taranır; mock modda QRS yerine buradan). variables = uygulama script'indeki LET vAI_* değişkenleri (gerçekte resolver get_metadata appVariables). demo-qvdgen kapı dışı (QMC'de AI_Aktif yok: hiç açılmaz). demo-finans değişkensiz. demo-ik vAI_Aktif=Hayır (uygulama içinden dışlama). Ciro iki uygulamada; demo-satis vAI_AnaApp=Evet.",
  "apps": {
   "demo-satis": {
    "title": "Satış Analizi",
@@ -450,6 +466,9 @@ SORU: {{question}}
     "vAI_Konu": "Satış",
     "vAI_Sahip": "Satış Raporlama",
     "vAI_AnaApp": "Evet"
+   },
+   "qmc": {
+    "AI_Aktif": "Evet"
    }
   },
   "demo-satis-bolge": {
@@ -502,6 +521,9 @@ SORU: {{question}}
    "variables": {
     "vAI_Aciklama": "Bölge ve satış temsilcisi bazında ciro ve hedef gerçekleşme.",
     "vAI_Konu": "Satış"
+   },
+   "qmc": {
+    "AI_Aktif": "Evet"
    }
   },
   "demo-olay": {
@@ -566,6 +588,9 @@ SORU: {{question}}
     "vAI_Aciklama": "Olay (incident) kayıtları: takım, statü, öncelik, çözüm süresi.",
     "vAI_Konu": "Olay",
     "vAI_Sahip": "Operasyon"
+   },
+   "qmc": {
+    "AI_Aktif": "Evet"
    }
   },
   "demo-talep": {
@@ -618,6 +643,9 @@ SORU: {{question}}
    "variables": {
     "vAI_Aciklama": "Müşteri talepleri ve şikâyetleri: kanal, talep tipi, çözüm süresi.",
     "vAI_Konu": "Talep"
+   },
+   "qmc": {
+    "AI_Aktif": "Evet"
    }
   },
   "demo-ik": {
@@ -651,6 +679,9 @@ SORU: {{question}}
    "variables": {
     "vAI_Konu": "İK",
     "vAI_Aktif": "Hayır"
+   },
+   "qmc": {
+    "AI_Aktif": "Evet"
    }
   },
   "demo-finans": {
@@ -691,6 +722,35 @@ SORU: {{question}}
      "name": "Tarih",
      "label": "Tarih",
      "role": "date"
+    }
+   ],
+   "qmc": {
+    "AI_Aktif": "Evet"
+   }
+  },
+  "demo-qvdgen": {
+   "title": "QVD Üretim - Satış",
+   "stream": "Work",
+   "lastReloadTime": "2026-12-15T03:00:00Z",
+   "qmc": {},
+   "variables": {
+    "vAI_Konu": "Satış"
+   },
+   "fields": [
+    {
+     "name": "Tutar",
+     "label": "Ciro",
+     "role": "measure",
+     "agg": "sum"
+    },
+    {
+     "name": "Bolge",
+     "label": "Bölge",
+     "role": "dimension",
+     "samples": [
+      "Marmara",
+      "Ege"
+     ]
     }
    ]
   }
@@ -6935,7 +6995,7 @@ import { ForwardingUserResolver, USER_RESOLVER } from './agent/identity';
 import { AgentController } from './api/agent.controller';
 import { CATALOG_SOURCE, CatalogSource } from './catalog/catalog-source';
 import { HarvestCatalogSource } from './catalog/harvest-catalog';
-import { makePropsSource, PropsSource, QrsProps } from './catalog/props-source';
+import { AppGate, gateMatch, makePropsSource, PropsSource, QrsProps, QrsPropertyGate, qrsGateFilter, StaticGate } from './catalog/props-source';
 import { agentLlmConfig, APP_CONFIG, AppConfig } from './config/app-config';
 import { HttpLlmClient, LlmClient } from './llm/llm-client';
 import { HttpResolverClient, MockResolverClient, RESOLVER_CLIENT, ResolverClient } from './resolver/resolver-client';
@@ -6944,6 +7004,7 @@ export interface ModuleOverrides {
   resolver?: ResolverClient;
   llm?: LlmClient | null;
   props?: PropsSource;
+  gate?: AppGate | null;
   catalog?: CatalogSource;
 }
 
@@ -6965,14 +7026,30 @@ export class AppModule {
           provide: CATALOG_SOURCE,
           useFactory: (resolver: ResolverClient) => {
             if (o.catalog) return o.catalog;
-            let props = o.props ?? makePropsSource(cfg.catalog);
-            // QRS'ten liste isteniyor ama özellikler QRS'ten değilse: liste için ayrı QRS okuyucu, özellikler yine kendi kaynağından
-            if (!o.props && cfg.catalog.appListSource === 'qrs' && props.kind !== 'qrs') {
-              const qrs = new QrsProps(cfg.catalog.qrs);
+            const c = cfg.catalog;
+            // Kapı: QMC'de AI_Aktif=Evet olanlar (tek QRS çağrısı). Mock modda QRS adresi yoksa demo katalogdaki qmc özellikleri.
+            let gate: AppGate | undefined = o.gate ?? undefined;
+            let gateQrs: QrsProps | undefined;
+            if (o.gate === undefined && c.gate === 'qrs-property') {
+              if (c.qrs.url) {
+                gateQrs = new QrsProps(c.qrs, qrsGateFilter(c.gateProperty.name));
+                gate = new QrsPropertyGate(gateQrs, c.gateProperty.name, c.gateProperty.values);
+              } else if (resolver instanceof MockResolverClient) {
+                gate = new StaticGate(
+                  new Set(Object.entries(resolver.fixture.apps).filter(([, a]) => gateMatch([a.qmc?.[c.gateProperty.name] ?? ''], c.gateProperty.values)).map(([id]) => id)),
+                );
+              } else {
+                throw new Error("catalog.gate='qrs-property' için catalog.qrs.url (QRS_URL) gerekli. Kapısız çalışmak için catalog.gate='none' (CATALOG_GATE=none).");
+              }
+            }
+            let props = o.props ?? (c.propsSource === 'qrs' && gateQrs ? gateQrs : makePropsSource(c));
+            // QRS'ten liste: kapı QRS'i varsa onun (yalnız kapıdaki uygulamalar) listesi, yoksa ayrı QRS okuyucu
+            if (!o.props && c.appListSource === 'qrs' && !props.listApps) {
+              const qrs = gateQrs ?? new QrsProps(c.qrs);
               const own = props;
               props = { kind: `${own.kind}+qrs-list`, load: () => own.load(), listApps: () => qrs.listApps() };
             }
-            return new HarvestCatalogSource(cfg.catalog, resolver, props);
+            return new HarvestCatalogSource(c, resolver, props, gate);
           },
           inject: [RESOLVER_CLIENT],
         },
@@ -7241,7 +7318,7 @@ import { ToolError } from '../util/errors';
 import { LruCache } from '../util/lru-cache';
 import { AppDoc, buildDoc, CatalogEntry, CatalogField, searchCatalog } from './catalog-search';
 import { AppSummary, CatalogSource } from './catalog-source';
-import { AppProps, PropsSource } from './props-source';
+import { AppGate, AppProps, PropsSource } from './props-source';
 
 interface Harvested {
   lastReloadTime?: string;
@@ -7292,6 +7369,8 @@ export class HarvestCatalogSource implements CatalogSource {
     private readonly cfg: AppConfig['catalog'],
     private readonly resolver: ResolverClient,
     private readonly props: PropsSource,
+    /** Kapı: verilirse yalnız izin verilen uygulamalar listelenir ve hasat edilir */
+    private readonly gate?: AppGate,
     /** Hasatta kullanılan servis kimliği */
     private readonly serviceUser: UserContext = { key: 'service', headers: {} },
   ) {
@@ -7423,7 +7502,9 @@ export class HarvestCatalogSource implements CatalogSource {
 
   async listApps(user: UserContext): Promise<CatalogEntry[]> {
     const props = await this.props.load();
+    const allowed = this.gate ? await this.gate.allowed() : undefined;
     const entries = (await this.userApps(user))
+      .filter((a) => !allowed || allowed.has(a.id))
       .map((a) => ({ a, e: this.toEntry(a, props.get(a.id)) }))
       .filter(({ e }) => this.allowed(e));
     const apps = entries.map((x) => x.a);
@@ -7491,6 +7572,7 @@ export class HarvestCatalogSource implements CatalogSource {
   stats() {
     return {
       kind: this.kind,
+      gate: this.gate?.kind ?? 'none',
       props: this.props.kind,
       harvested: [...this.harvested.values()].filter((h) => !h.error).length,
       failed: [...this.harvested.entries()].filter(([, h]) => h.error).map(([id, h]) => ({ appId: id, error: h.error })),
@@ -7570,7 +7652,11 @@ export class QrsProps implements PropsSource {
   private cache?: { at: number; map: Map<string, AppProps>; apps: AppListEntry[] };
   private agent;
 
-  constructor(private readonly cfg: AppConfig['catalog']['qrs']) {
+  /** filter: QRS filtre ifadesi (ör. AI_Aktif kapısı); verilirse yalnız eşleşen uygulamalar okunur */
+  constructor(
+    private readonly cfg: AppConfig['catalog']['qrs'],
+    private readonly filter = '',
+  ) {
     const read = (f: string) => fs.readFileSync(path.join(cfg.certDir, f));
     let extra = {};
     try {
@@ -7590,10 +7676,10 @@ export class QrsProps implements PropsSource {
     return (await this.fetch(true)).apps;
   }
 
-  private async fetch(strict = false): Promise<{ map: Map<string, AppProps>; apps: AppListEntry[] }> {
+  async fetch(strict = false): Promise<{ map: Map<string, AppProps>; apps: AppListEntry[] }> {
     if (this.cache && Date.now() - this.cache.at < this.cfg.ttlMs) return this.cache;
     const xrf = Math.random().toString(36).slice(2, 10).padEnd(8, '0') + Math.random().toString(36).slice(2, 10).padEnd(8, '0');
-    const url = `${this.cfg.url.replace(/\/+$/, '')}/qrs/app/full?xrfkey=${xrf}`;
+    const url = `${this.cfg.url.replace(/\/+$/, '')}/qrs/app/full?xrfkey=${xrf}${this.filter ? `&filter=${encodeURIComponent(this.filter)}` : ''}`;
     try {
       const r = await httpRequest(url, {
         headers: {
@@ -7662,6 +7748,58 @@ export class StaticProps implements PropsSource {
     return this.map;
   }
 }
+
+/** Katalog kapısı: taranmasına izin verilen uygulamalar. Kapı dışındaki uygulamalar hiç açılmaz. */
+export interface AppGate {
+  readonly kind: string;
+  allowed(): Promise<Set<string>>;
+}
+
+/** Değerlerden biri kapı değerlerinden biri mi (büyük/küçük harf, Türkçe karakter duyarsız) */
+function gateMatch(values: string[], accepted: string[]): boolean {
+  const norm = (x: string) => x.trim().toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
+  const acc = new Set(accepted.map(norm));
+  return values.some((v) => acc.has(norm(v)));
+}
+
+/**
+ * QMC özel özelliği ile kapı (varsayılan): tek QRS çağrısı (/qrs/app/full?filter=customProperties.definition.name eq 'AI_Aktif'),
+ * değeri kabul edilenlerden biri olan (Evet) uygulamalar. Sonuç qrs.ttlMs cache'lenir; QRS okunamazsa son sonuç kullanılır,
+ * hiç sonuç yoksa hata (kapı kapalı kalır, tüm uygulamalar taranmaz).
+ */
+export class QrsPropertyGate implements AppGate {
+  readonly kind = 'qrs-property';
+  constructor(
+    readonly qrs: QrsProps,
+    private readonly name: string,
+    private readonly values: string[],
+  ) {}
+
+  async allowed() {
+    const { map } = await this.qrs.fetch(true);
+    const ids = new Set<string>();
+    for (const [id, p] of map) {
+      const key = Object.keys(p.props).find((k) => k.toLowerCase() === this.name.toLowerCase());
+      if (key && gateMatch(p.props[key], this.values)) ids.add(id);
+    }
+    return ids;
+  }
+}
+
+/** Sabit kapı (mock modda demo-catalog.json'daki qmc özellikleri) */
+export class StaticGate implements AppGate {
+  readonly kind = 'static';
+  constructor(private readonly ids: Set<string>) {}
+  async allowed() {
+    return this.ids;
+  }
+}
+
+export function qrsGateFilter(name: string): string {
+  return `customProperties.definition.name eq '${name.replace(/'/g, "''")}'`;
+}
+
+export { gateMatch };
 
 <<<<<<<<<< BUNDLE END: src/catalog/props-source.ts >>>>>>>>>>
 
@@ -7757,6 +7895,12 @@ export interface AppConfig {
     mockFixture: string;
   };
   catalog: {
+    /**
+     * Kapı: hangi uygulamalar taranır. qrs-property (varsayılan): yalnız QMC'de gateProperty özelliği kabul edilen değerde
+     * olanlar (tek QRS çağrısı; diğerleri hiç açılmaz). none: kullanıcının gördüğü tüm uygulamalar.
+     */
+    gate: 'qrs-property' | 'none';
+    gateProperty: { name: string; values: string[] };
     /** Uygulama açıklaması ve özel özellikleri (Konu, Sahip, AI_Aktif, Ana_App) nereden: none | qrs | file */
     propsSource: 'none' | 'qrs' | 'file';
     /** propsSource=file: { "<appId>": { "description": "...", "props": { "Konu": ["Satış"], "Ana_App": ["Evet"] } } } */
@@ -7865,6 +8009,7 @@ export function loadConfig(root = process.cwd()): AppConfig {
   if (env.CATALOG_PROPS_SOURCE) cfg.catalog.propsSource = env.CATALOG_PROPS_SOURCE as AppConfig['catalog']['propsSource'];
   if (env.CATALOG_FILE !== undefined) cfg.catalog.file = env.CATALOG_FILE;
   if (env.QRS_URL) cfg.catalog.qrs.url = env.QRS_URL;
+  if (env.CATALOG_GATE) cfg.catalog.gate = env.CATALOG_GATE as AppConfig['catalog']['gate'];
   if (env.CATALOG_APP_LIST_SOURCE) cfg.catalog.appListSource = env.CATALOG_APP_LIST_SOURCE as AppConfig['catalog']['appListSource'];
   if (env.ROUTER_LLM) cfg.router.llm = env.ROUTER_LLM as AppConfig['router']['llm'];
 
@@ -8422,6 +8567,8 @@ export interface MockFixture {
       title: string;
       stream?: string;
       lastReloadTime: string;
+      /** QMC özel özellikleri (mock kapı: AI_Aktif) */
+      qmc?: Record<string, string>;
       /** Script değişkenleri (vAI_Aktif, vAI_Konu, vAI_Aciklama, vAI_AnaApp, vAI_Sahip) */
       variables?: Record<string, string>;
       fields: SlimField[];
@@ -9063,6 +9210,14 @@ describe('ajan (mock resolver)', () => {
     expect(resolver.calls.filter((c) => c.op === 'ask').pop()!.input!.question).toBe('çözüm süresi');
   });
 
+  it('QMC kapısı: AI_Aktif olmayan uygulama hiç açılmaz ve aday olmaz', async () => {
+    const apps = await request(app.getHttpServer()).get('/agent/apps').then((x) => x.body);
+    expect(apps.apps.map((a: any) => a.appId)).not.toContain('demo-qvdgen');
+    expect(resolver.calls.some((c) => c.op === 'getMetadata' && c.appId === 'demo-qvdgen')).toBe(false);
+    const h = await request(app.getHttpServer()).get('/health').then((x) => x.body);
+    expect(h.catalog.gate).toBe('static');
+  });
+
   it('AI_Aktif=Hayır uygulama katalog dışı; eşleşme yoksa no_app', async () => {
     const apps = await request(app.getHttpServer()).get('/agent/apps').then((x) => x.body);
     expect(apps.apps.map((a: any) => a.appId)).not.toContain('demo-ik');
@@ -9254,6 +9409,25 @@ describe('resolver istemcisi', () => {
     expect(ev).toEqual([{ type: 'stage', stage: 'split', label: 'x' }]);
     expect(seen.pop().headers).toMatchObject({ 'x-a': '1', authorization: 'B' });
     await expect(c.getMetadata({ key: 'u', headers: {} }, 'zz', true)).rejects.toMatchObject({ code: 'APP_NOT_FOUND' });
+  });
+});
+
+describe('QRS kapısı', () => {
+  it('tek çağrı, filtre parametresi; yalnız AI_Aktif=Evet olanlar', async () => {
+    const { QrsProps, QrsPropertyGate, qrsGateFilter } = await import('../src/catalog/props-source');
+    handler = (_b, _q, res) =>
+      json(res, [
+        { id: 'a1', name: 'A', customProperties: [{ value: 'evet', definition: { name: 'AI_Aktif' } }] },
+        { id: 'a2', name: 'B', customProperties: [{ value: 'Hayır', definition: { name: 'AI_Aktif' } }] },
+      ]);
+    const qrs = new QrsProps({ url, certDir: '.', caFile: '', certFile: '', keyFile: '', rejectUnauthorized: true, userDirectory: 'INTERNAL', userId: 'sa', headers: {}, timeoutMs: 5000, ttlMs: 60000 }, qrsGateFilter('AI_Aktif'));
+    const gate = new QrsPropertyGate(qrs, 'AI_Aktif', ['Evet']);
+    expect([...(await gate.allowed())]).toEqual(['a1']);
+    await gate.allowed(); // ttl içinde ikinci çağrı QRS'e gitmez
+    const calls = seen.filter((s) => s.url.startsWith('/qrs/app/full'));
+    expect(calls).toHaveLength(1);
+    expect(decodeURIComponent(calls[0].url)).toContain("filter=customProperties.definition.name eq 'AI_Aktif'");
+    expect(calls[0].headers['x-qlik-user']).toBe('UserDirectory=INTERNAL; UserId=sa');
   });
 });
 
