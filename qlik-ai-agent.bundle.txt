@@ -7665,6 +7665,7 @@ export class QrsProps implements PropsSource {
   private readonly log = new Logger('QRS');
   private cache?: { at: number; map: Map<string, AppProps>; apps: AppListEntry[] };
   private agent;
+  private certError?: string;
 
   /** filter: QRS filtre ifadesi (ör. AI_Aktif kapısı); verilirse yalnız eşleşen uygulamalar okunur */
   constructor(
@@ -7674,9 +7675,14 @@ export class QrsProps implements PropsSource {
     const read = (f: string) => fs.readFileSync(path.join(cfg.certDir, f));
     let extra = {};
     try {
-      if (cfg.url.startsWith('https:') && cfg.certFile) extra = { cert: read(cfg.certFile), key: read(cfg.keyFile), ca: cfg.caFile ? read(cfg.caFile) : undefined };
+      if (cfg.url.startsWith('https:') && cfg.certFile) {
+        extra = { cert: read(cfg.certFile), key: read(cfg.keyFile), ca: cfg.caFile && fs.existsSync(path.join(cfg.certDir, cfg.caFile)) ? read(cfg.caFile) : undefined };
+        this.log.log(`QRS istemci sertifikası: ${path.join(cfg.certDir, cfg.certFile)} (kullanıcı ${cfg.userDirectory}\\${cfg.userId})`);
+      }
     } catch (e) {
-      this.log.warn(`QRS sertifikaları okunamadı (${cfg.certDir}): ${(e as Error).message}`);
+      // sertifikasız QRS (4242) her isteğe 403 döner: sessiz geçmek yerine açık hata
+      this.certError = `QRS istemci sertifikası okunamadı (${cfg.certDir}: ${cfg.certFile}, ${cfg.keyFile}): ${(e as Error).message}. QMC > Certificates > Export (PEM, şifresiz) dosyalarını bu klasöre koyun.`;
+      this.log.error(this.certError);
     }
     this.agent = makeAgent(cfg.url, { rejectUnauthorized: cfg.rejectUnauthorized }, extra);
   }
@@ -7704,7 +7710,14 @@ export class QrsProps implements PropsSource {
         agent: this.agent,
         timeoutMs: this.cfg.timeoutMs,
       });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      if (this.certError) throw new Error(this.certError);
+      if (r.status !== 200) {
+        const hint =
+          r.status === 403
+            ? ' (403: istemci sertifikası QRS tarafından kabul edilmedi ya da gönderilmedi, X-Qlik-User kullanıcısının yetkisi yok, ya da adres 4242 değil proxy)'
+            : '';
+        throw new Error(`HTTP ${r.status}${hint}: ${r.text.slice(0, 200)}`);
+      }
       const list = JSON.parse(r.text);
       const map = parseQrsApps(list);
       this.cache = { at: Date.now(), map, apps: parseQrsAppList(list) };
