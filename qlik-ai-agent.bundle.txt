@@ -281,7 +281,21 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
       "userId": "sa_repository",
       "headers": {},
       "timeoutMs": 30000,
-      "ttlMs": 600000
+      "ttlMs": 600000,
+      "_aciklama": "QRS (Qlik Repository Service) bağlantısı: AI_Aktif kapısı (gate=qrs-property), appListSource=qrs ve propsSource=qrs bunu kullanır. url: https://<qlik-sunucu>:4242 (sertifikayla doğrudan; virtual proxy değil). Sertifikalar QMC > Certificates > Export (Platform-independent PEM, şifresiz) ile alınır ve certDir klasörüne konur: root.pem, client.pem, client_key.pem. userDirectory/userId: QRS'e hangi kullanıcı adına gidileceği (X-Qlik-User); sa_repository (INTERNAL) tüm uygulamaları görür, kurumunuzda yetkili bir servis kullanıcısı da verilebilir. rejectUnauthorized=false: sunucu sertifikası adı (CN) bağlanılan adresle uyuşmuyorsa; root.pem verildiyse true yapılabilir. Ortam: QRS_URL.",
+      "_ornek": {
+        "url": "https://qlik.sirket.local:4242",
+        "certDir": "./certs",
+        "caFile": "root.pem",
+        "certFile": "client.pem",
+        "keyFile": "client_key.pem",
+        "rejectUnauthorized": false,
+        "userDirectory": "INTERNAL",
+        "userId": "sa_repository",
+        "headers": {},
+        "timeoutMs": 30000,
+        "ttlMs": 600000
+      }
     },
     "propNames": {
       "topic": "Konu",
