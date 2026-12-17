@@ -88,8 +88,10 @@ Uygulama değiştiyse `appSwitched:true` ve `note` döner.
    toplanır. Ağırlıklar (`catalog.weights`): uygulama adı 3, Konu 3, açıklama 2, stream 1.5, alan etiketi/eş anlamlı 2,
    alan adı 1.5, alan açıklaması 1, düşük kardinaliteli değer 1.2. Eşleşme: birebir 1, önek 0.85, yazım hatası ≤0.85.
 4. Karar:
-   - Oturumda uygulama varsa ve (resolver son turda soru sorduysa / soru ayırt edici değilse / o uygulamanın puanı en iyinin
-     `stickyRatio`'su kadarsa) aynı uygulamada kalınır. Takip soruları ("peki geçen yıl?") böyle çalışır.
+   - Oturumda uygulama varsa aynı uygulamada kalınır, şu durumlar hariç: başka bir uygulamanın puanı `minScore` üstünde ve
+     öncekinin en az `switchRatio` (1.3) katıysa uygulama değişir. Soru ayırt edici değilse (en iyi puan `minScore` altı,
+     ör. "peki geçen yıl?") ya da resolver son turda soru sorduysa kalınır (resolver sorduysa ve önceki uygulama soruyla hiç
+     eşleşmiyorsa yine değişir). Kalma nedeni ve puanlar `app.detail`'de, tüm adaylar debug panelinde `find_app` yanıtında.
    - En iyi puan `minScore` altındaysa `no_app`.
    - 1. aday 2.'den `ratio` kat yüksekse seçilir.
    - Yakın adaylardan yalnız biri Ana_App ise o seçilir.
@@ -335,10 +337,10 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
   "router": {
     "minScore": 2,
     "ratio": 1.3,
-    "stickyRatio": 0.6,
+    "switchRatio": 1.3,
     "maxCandidates": 3,
     "llm": "auto",
-    "_aciklama": "1. aday 2.'den ratio kat yüksekse doğrudan seçilir. Yakın adaylarda tek Ana_App varsa o seçilir. Hâlâ yakınsa llm=auto ise tek LLM çağrısı (config/prompts/uygulama-secici.txt), sonra kullanıcıya sorulur. stickyRatio: oturumdaki uygulamanın puanı en iyinin bu oranındaysa uygulama değişmez (takip soruları). minScore altı: eşleşme yok."
+    "_aciklama": "1. aday 2.'den ratio kat yüksekse doğrudan seçilir. Yakın adaylarda tek Ana_App varsa o seçilir. Hâlâ yakınsa llm=auto ise tek LLM çağrısı (config/prompts/uygulama-secici.txt), sonra kullanıcıya sorulur. Oturumda bir uygulama varsa: soru ayırt edici değilse (en iyi puan minScore altı) aynı uygulamada kalınır; başka bir uygulamanın puanı öncekinin switchRatio katı ve minScore üstündeyse uygulama değişir. minScore altı ve oturum yoksa: eşleşme yok."
   },
   "agent": {
     "maxSteps": 4,
@@ -6754,14 +6756,18 @@ export class AgentService {
       const dup = cands.filter((x) => x.title === c.title).length > 1;
       return { appId: c.appId, title: c.title, label: dup && c.stream ? `${c.title} (${c.stream})` : c.title };
     };
-    // oturum bağlamı: önceki uygulama yeterince iyi ya da soru ayırt edici değilse ya da resolver soru sormuşsa
+    // Oturum bağlamı. Önceki uygulamada kalınır: soru ayırt edici değilse (takip sorusu: "peki geçen yıl?"),
+    // önceki uygulama zaten en iyiyse ya da başka bir uygulama açık farkla (switchRatio) önde değilse.
+    // Başka uygulama açık farkla öndeyse uygulama değişir (resolver soru sormuş olsa bile, önceki uygulama hiç eşleşmiyorsa).
     if (s.appId) {
       const cur = cands.find((c) => c.appId === s.appId);
       if (cur) {
-        if (s.lastStatus === 'clarify') return { kind: 'route', route: { appId: cur.appId, title: cur.title, reason: 'context', detail: 'önceki soruya cevap' } };
-        if (top.score < r.minScore || cur.score >= top.score * r.stickyRatio) {
-          return { kind: 'route', route: { appId: cur.appId, title: cur.title, reason: 'context' } };
-        }
+        const sw = r.switchRatio ?? 1.3;
+        const ctx = (detail: string): Decision => ({ kind: 'route', route: { appId: cur.appId, title: cur.title, reason: 'context', detail } });
+        const otherWins = top.appId !== cur.appId && top.score >= r.minScore && top.score >= cur.score * sw;
+        if (s.lastStatus === 'clarify' && !(otherWins && cur.score === 0)) return ctx('önceki soruya cevap');
+        if (top.score < r.minScore) return ctx('soru ayırt edici değil');
+        if (!otherWins) return ctx(`önceki uygulama ${cur.score}, en iyi ${top.title} ${top.score}`);
       }
     }
     if (cands.length === 1) return { kind: 'route', route: { appId: top.appId, title: top.title, reason: 'only_app' } };
@@ -7978,8 +7984,10 @@ export interface AppConfig {
     minScore: number;
     /** 1. aday 2.'den en az bu oranda yüksekse doğrudan seçilir */
     ratio: number;
-    /** Oturumdaki uygulamanın puanı en iyinin bu oranındaysa uygulama değiştirilmez */
-    stickyRatio: number;
+    /** Eski ayar (kullanılmıyor; yerine switchRatio) */
+    stickyRatio?: number;
+    /** Oturumdaki uygulamadan başka uygulamaya geçmek için o uygulamanın puanı öncekinin en az bu katı olmalı (varsayılan 1.3) */
+    switchRatio?: number;
     /** Netleştirmede / LLM'e gösterilen en fazla aday */
     maxCandidates: number;
     /** auto: yakın adaylar arasında Ana_App de karar veremezse LLM seçer; never: LLM yok, kullanıcıya sorulur */
@@ -9296,6 +9304,25 @@ describe('ajan: yakın adaylarda LLM seçimi', () => {
     const r = await request(app.getHttpServer()).post('/agent/ask').send({ question: 'çözüm süresi' }).then((x) => x.body);
     expect(r.status).toBe('clarify');
     expect(llm.calls).toHaveLength(0);
+    await app.close();
+  });
+});
+
+describe('ajan: oturumda uygulama değişimi', () => {
+  it('başka uygulama açık farkla önde ise değişir; resolver soru sorduysa ve önceki uygulama eşleşmiyorsa da değişir', async () => {
+    const { app, resolver } = await makeApp();
+    const ask = (q: string) => request(app.getHttpServer()).post('/agent/ask').send({ question: q, conversationId: 'sw' }).then((x) => x.body);
+    expect((await ask('bölge bazında ciro')).app.id).toBe('demo-satis');
+    // ciro ve bölge iki satış uygulamasında da var: puan farkı az, aynı uygulamada kalınır
+    expect((await ask('satış temsilcisi bazında hedef')).app.id).toBe('demo-satis-bolge');
+    expect((await ask('nolimit takımının olay sayısı')).app.id).toBe('demo-olay');
+    expect((await ask('peki geçen yıl?')).app).toMatchObject({ id: 'demo-olay', reason: 'context' });
+    // resolver netleştirme sorduysa: önceki uygulama hiç eşleşmiyor ve başka uygulama açık farkla önde → değişir
+    const orig = resolver.ask.bind(resolver);
+    resolver.ask = async (u, i, o) => ({ ...(await orig(u, i, o)), status: 'clarify' });
+    await ask('açık olaylar');
+    resolver.ask = orig;
+    expect((await ask('mobil kanaldan gelen şikayet sayısı')).app.id).toBe('demo-talep');
     await app.close();
   });
 });

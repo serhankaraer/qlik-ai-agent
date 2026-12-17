@@ -60,8 +60,10 @@ Uygulama değiştiyse `appSwitched:true` ve `note` döner.
    toplanır. Ağırlıklar (`catalog.weights`): uygulama adı 3, Konu 3, açıklama 2, stream 1.5, alan etiketi/eş anlamlı 2,
    alan adı 1.5, alan açıklaması 1, düşük kardinaliteli değer 1.2. Eşleşme: birebir 1, önek 0.85, yazım hatası ≤0.85.
 4. Karar:
-   - Oturumda uygulama varsa ve (resolver son turda soru sorduysa / soru ayırt edici değilse / o uygulamanın puanı en iyinin
-     `stickyRatio`'su kadarsa) aynı uygulamada kalınır. Takip soruları ("peki geçen yıl?") böyle çalışır.
+   - Oturumda uygulama varsa aynı uygulamada kalınır, şu durumlar hariç: başka bir uygulamanın puanı `minScore` üstünde ve
+     öncekinin en az `switchRatio` (1.3) katıysa uygulama değişir. Soru ayırt edici değilse (en iyi puan `minScore` altı,
+     ör. "peki geçen yıl?") ya da resolver son turda soru sorduysa kalınır (resolver sorduysa ve önceki uygulama soruyla hiç
+     eşleşmiyorsa yine değişir). Kalma nedeni ve puanlar `app.detail`'de, tüm adaylar debug panelinde `find_app` yanıtında.
    - En iyi puan `minScore` altındaysa `no_app`.
    - 1. aday 2.'den `ratio` kat yüksekse seçilir.
    - Yakın adaylardan yalnız biri Ana_App ise o seçilir.
