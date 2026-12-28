@@ -1,5 +1,5 @@
 # qlik-ai-agent bundle
-# Dosya sayısı: 35
+# Dosya sayısı: 39
 # Geri açmak için: node unbundle.js qlik-ai-agent.bundle.txt [hedef-klasör]
 
 <<<<<<<<<< BUNDLE FILE: .gitignore >>>>>>>>>>
@@ -73,11 +73,22 @@ dağıtımda default.json ezilse de korunur).
 Yanıt durumları: resolver'ınkiler (`answered`, `clarify`, `rejected`, …) ve ajanınkiler:
 - `clarify` + `clarifyKind:"app"`: hangi uygulama? `options` uygulama adları. Kullanıcı adı, numarayı (1, 2…) ya da
   `clarification` alanında seçeneği gönderir; bekleyen soru seçilen uygulamada çalışır.
+- `info` + `infoKind: "apps" | "find_app"`: uygulamaların kendisi soruldu (aşağıda). Oturumdaki uygulama değişmez.
 - `no_app`: hiçbir uygulama eşleşmedi (`agent.noAppAnswer`).
 
 Her yanıtta `app: {id, title, reason, detail}` ve `agent: {plan.steps, candidates, steps}` bulunur.
 `reason`: `explicit` (appId verildi) · `user_choice` · `context` (oturumdaki uygulama) · `score` · `preferred` (Ana_App) · `llm` · `only_app`.
 Uygulama değiştiyse `appSwitched:true` ve `note` döner.
+
+## Uygulama soruları
+
+"Hangi uygulamalara yetkim var?" ve "İzin verisi hangi uygulamada?" sorularını ajan cevaplar, resolver'a gitmez.
+
+- **Tür:** mesajda uygulama/rapor/dashboard ve bir soru kelimesi varsa kısa bir LLM çağrısı karar verir (`llm.steps.appQuestion`); LLM yoksa açık kalıplara bakılır. "Satış uygulamasında geçen ay ciro" veri sorusu olarak kalır.
+- **Bilgi:** yalnız kullanıcının erişebildiği ve ajana açık uygulamalar. Ad, açıklama, konu, stream, son yükleme katalogdan gelir. Açıklama yoksa "Açıklaması girilmemiş" yazılır.
+- **Yazım:** LLM yazar (`llm.steps.appAnswer`), kod ad, açıklama, sayı ve tarihleri denetler. İkinci denemede de hatalıysa kodun metni gösterilir. `agent.appInfo.listRows` (20) üstündeki listelerde tabloyu kod yazar.
+- **Yetki:** alan değerleri servis kimliğiyle toplandığı için kullanıcı kimliği iletiliyorsa (`resolver.forwardHeaders` doluysa) yalnız bir değerden eşleşen uygulama "hangi uygulamada" cevabına girmez.
+- Oturumda uygulama yokken hiçbir uygulamaya uymayan "neler sorabilirim" ya da "veri ne zaman yüklendi" sorusuna uygulama listesiyle cevap verilir. Oturumda uygulama varsa soru o uygulamaya (resolver'a) gider.
 
 ## Uygulama seçimi (kodla, LLM en son)
 
@@ -172,9 +183,9 @@ Ortam değişkenleri: `RESOLVER_FORWARD_HEADERS` (virgüllü), `RESOLVER_SERVICE
 
 Not: alan hasadı servis kimliğiyle yapılır. Düşük kardinaliteli değerler yalnız puanlamada kullanılır, kullanıcıya gösterilmez (`summary` ucu değer döndürmez).
 
-## LLM adaptörü (yalnız uygulama seçici kullanır)
+## LLM adaptörü (uygulama seçici ve uygulama soruları)
 
-Ajan LLM'i yalnız yakın adaylar arasında karar gerektiğinde, tek çağrı olarak kullanır. `llm` ayarları resolver'dakiyle
+Ajan LLM'i yakın adaylar arasında karar gerektiğinde ve uygulama sorularında (tür + cevap yazımı) kullanır. `llm` ayarları resolver'dakiyle
 aynıdır, ek olarak:
 
 | Ayar | Anlamı |
@@ -222,7 +233,9 @@ ajanı `RESOLVER_URL` ile ona bağlamak da mümkün (resolver `/ask` için LLM i
 - `src/agent/agent.service.ts`: akış, karar, oturum · `src/agent/identity.ts`: kullanıcı takma noktası
 - `src/catalog/`: `catalog-source.ts` (arayüz), `harvest-catalog.ts`, `catalog-search.ts` (puanlama), `props-source.ts` (QRS/dosya)
 - `src/resolver/resolver-client.ts`: HTTP + mock resolver · `src/llm/llm-client.ts`: LLM adaptörü
-- `config/default.json`, `config/prompts/uygulama-secici.txt` (repo kökündeki `uygulama-secici-prompt.md` ile aynı tutun)
+- `config/default.json`, `config/prompts/uygulama-secici.txt` (repo kökündeki `uygulama-secici-prompt.md` ile aynı tutun);
+  `uygulama-sorusu.txt` ve `uygulama-cevaplayici.txt` için de kökte aynı adlı `-prompt.md` dosyaları var
+- `src/agent/app-question.ts`: uygulama soruları · `src/agent/fact-check.ts`: cevap denetimi (resolver'daki dosyanın kopyası)
 
 ## Gerçek ortamda doğrulananlar
 
@@ -368,7 +381,14 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
     "noAppAnswer": "Bu soruyu cevaplayabilecek bir uygulama bulamadım. Konuyu (ör. satış, olay, talep) ya da uygulama adını yazar mısınız?",
     "switchedNote": "Soru \"{app}\" uygulamasında cevaplandı.",
     "prompts": {
-      "router": "./config/prompts/uygulama-secici.txt"
+      "router": "./config/prompts/uygulama-secici.txt",
+      "appQuestion": "./config/prompts/uygulama-sorusu.txt",
+      "appAnswer": "./config/prompts/uygulama-cevaplayici.txt"
+    },
+    "appInfo": {
+      "listRows": 20,
+      "timeZone": "Europe/Istanbul",
+      "_aciklama": "Uygulama soruları (hangi uygulamalara yetkim var, izin verisi hangi uygulamada). listRows: bundan uzun listede tabloyu LLM değil kod yazar."
     }
   },
   "llm": {
@@ -398,6 +418,14 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
       "router": {
         "temperature": 0,
         "maxTokens": 300
+      },
+      "appQuestion": {
+        "temperature": 0,
+        "maxTokens": 200
+      },
+      "appAnswer": {
+        "temperature": 0,
+        "maxTokens": 2500
       }
     },
     "_aciklama": "Kurum içi wrapper için örnek: requestFormat=template, requestTemplate={...}, responsePath=\"content,result\", errorPath=\"error\", errorCodePath=\"errorcode\". OpenAI uyumlu uç (vLLM vb.): requestFormat=openai, stream=true, disableThinking=true (chat_template_kwargs.enable_thinking=false). Her çağrının süresi ve ilk bayt süresi (TTFT) loglanır."
@@ -6526,6 +6554,8 @@ import { Json, RESOLVER_CLIENT, ResolverClient, UserContext } from '../resolver/
 import { normalize } from '../text/normalize';
 import { ToolError } from '../util/errors';
 import { LruCache } from '../util/lru-cache';
+import { AppFacts, AppQuestion, appQuestionFromText, findFacts, isGeneralQuestion, listFacts, maybeAppQuestion, parseAppQuestion } from './app-question';
+import { factIssues, withoutTables } from './fact-check';
 
 export const AGENT_LLM = Symbol('AGENT_LLM');
 
@@ -6577,6 +6607,7 @@ export interface AgentStep {
   error?: string;
 }
 
+type ToolFn = <T>(name: string, input: unknown, fn: () => Promise<T>, view?: (r: T) => unknown) => Promise<T>;
 type Decision = { kind: 'route'; route: Route } | { kind: 'clarify'; options: AppOption[] } | { kind: 'none' };
 
 /** "Satış Analizi" / "2" / appId → seçenek */
@@ -6605,7 +6636,7 @@ export function matchOption(answer: string, options: AppOption[]): AppOption | u
 export class AgentService {
   private readonly log = new Logger('Agent');
   private readonly sessions: LruCache<Session>;
-  private routerPrompt?: string;
+  private readonly prompts = new Map<string, string>();
 
   constructor(
     @Inject(APP_CONFIG) private readonly cfg: AppConfig,
@@ -6624,9 +6655,10 @@ export class AgentService {
     return this.sessions.get(`${user.key}|${id}`);
   }
 
-  private prompt(): string {
-    if (this.routerPrompt === undefined) this.routerPrompt = fs.readFileSync(this.cfg.agent.prompts.router, 'utf8').trim();
-    return this.routerPrompt;
+  private prompt(name: 'router' | 'appQuestion' | 'appAnswer'): string {
+    let p = this.prompts.get(name);
+    if (p === undefined) this.prompts.set(name, (p = fs.readFileSync(this.cfg.agent.prompts[name], 'utf8').trim()));
+    return p;
   }
 
   async ask(user: UserContext, req: AgentAskRequest, onEvent?: (e: Json) => void): Promise<Json> {
@@ -6699,6 +6731,11 @@ export class AgentService {
         s.pending = undefined;
       }
 
+      if (!route && !clarification) {
+        // uygulamaların kendisi soruluyorsa ("hangi uygulamalara yetkim var", "izin verisi hangi uygulamada") resolver'a gidilmez
+        const aq = await this.appQuestion(question, s, tool);
+        if (aq.kind !== 'none') return this.finish(conversationId, s, question, await this.answerApps(user, question, aq, tool), steps, [], undefined, req.debug);
+      }
       if (!route) {
         candidates = await tool('find_app', { question }, () => this.catalog.search(user, question, 1000), (r) =>
           r.slice(0, this.cfg.router.maxCandidates + 2).map((c) => ({ appId: c.appId, title: c.title, score: c.score, preferred: c.preferred, hits: c.hits })),
@@ -6713,6 +6750,9 @@ export class AgentService {
             answer: a.clarifyQuestion,
             options: d.options.map((o) => o.label),
           }, steps, candidates, undefined, req.debug);
+        }
+        if (d.kind === 'none' && isGeneralQuestion(question)) {
+          return this.finish(conversationId, s, question, await this.answerApps(user, question, { kind: 'list', topic: '' }, tool), steps, candidates, undefined, req.debug);
         }
         if (d.kind === 'none') {
           return this.finish(conversationId, s, question, { status: 'no_app', answer: a.noAppAnswer }, steps, candidates, undefined, req.debug);
@@ -6767,7 +6807,7 @@ export class AgentService {
     question: string,
     cands: SearchResult[],
     s: Session,
-    tool: <T>(name: string, input: unknown, fn: () => Promise<T>, view?: (r: T) => unknown) => Promise<T>,
+    tool: ToolFn,
   ): Promise<Decision> {
     const r = this.cfg.router;
     const top = cands[0];
@@ -6810,6 +6850,66 @@ export class AgentService {
     return { kind: 'clarify', options: pool.map(opt) };
   }
 
+  /** Tür kararını LLM verir (yalnız uygulama/rapor geçen sorularda); LLM yoksa ya da hata verirse açık kalıplar */
+  private async appQuestion(question: string, s: Session, tool: ToolFn): Promise<AppQuestion> {
+    if (!maybeAppQuestion(question)) return { kind: 'none', topic: '' };
+    if (this.llm) {
+      try {
+        const text = this.prompt('appQuestion').replace('{{previous}}', () => s.turns[s.turns.length - 1]?.question ?? '-').replace('{{question}}', () => question);
+        const q = await tool('app_question', { question }, async () => parseAppQuestion((await this.llm!.chat([{ role: 'user', content: text }], { step: 'appQuestion', json: true })).json));
+        if (q) return q;
+      } catch (e) {
+        if ((e as ToolError).code === 'CANCELLED' || (e as ToolError).code === 'AGENT_TIMEOUT') throw e;
+        this.log.warn(`Uygulama sorusu LLM'i başarısız, kalıplara bakılacak: ${(e as Error).message}`);
+      }
+    }
+    return appQuestionFromText(question);
+  }
+
+  /** Uygulama bilgilerini katalogdan (yalnız kullanıcının erişebildikleri) kod toplar, LLM yazar, kod denetler */
+  private async answerApps(user: UserContext, question: string, q: AppQuestion, tool: ToolFn): Promise<Json> {
+    const a = this.cfg.agent;
+    const o = { listRows: a.appInfo?.listRows ?? 20, timeZone: a.appInfo?.timeZone ?? 'Europe/Istanbul' };
+    const apps = await tool('list_apps', {}, () => this.catalog.listApps(user), (r) => ({ count: r.length }));
+    if (!apps.length) return { status: 'info', infoKind: 'apps', answer: 'Erişebildiğiniz bir uygulama bulamadım.' };
+    let f: AppFacts | undefined;
+    if (q.kind === 'list') f = listFacts(question, apps, o);
+    else {
+      const topic = q.topic || question;
+      const found = await tool('find_app', { question: topic }, () => this.catalog.search(user, topic, 1000), (r) => r.slice(0, 5).map((c) => ({ appId: c.appId, title: c.title, score: c.score })));
+      f = findFacts(question, topic, found, apps, { ...o, minScore: this.cfg.router.minScore, allowValues: !this.cfg.resolver.forwardHeaders.length });
+      if (!f) return { status: 'info', infoKind: 'find_app', answer: `Erişebildiğiniz uygulamalar arasında "${topic}" konusunu içeren bir uygulama bulamadım.` };
+    }
+    const facts = f;
+    let answer = '';
+    if (this.llm) {
+      try {
+        answer = await tool('app_answer', facts.facts, async () => {
+          let err = '';
+          for (let i = 0; i < 2; i++) {
+            const r = await this.llm!.chat(
+              [
+                { role: 'system', content: this.prompt('appAnswer') },
+                { role: 'user', content: [`SORU: ${question}`, `BİLGİLER: ${JSON.stringify(facts.facts)}`, `ÖNCEKİ HATA: ${err}`].join('\n') },
+              ],
+              { step: 'appAnswer' },
+            );
+            const text = facts.table ? withoutTables(r.text) : r.text.trim();
+            const issues = factIssues(text, facts.spec);
+            if (!issues.length) return [text, facts.table].filter(Boolean).join('\n\n');
+            err = issues.join(' ');
+          }
+          this.log.warn(`Uygulama cevabı kodla yazıldı: ${err}`);
+          return '';
+        });
+      } catch (e) {
+        if ((e as ToolError).code === 'CANCELLED' || (e as ToolError).code === 'AGENT_TIMEOUT') throw e;
+        this.log.warn(`Uygulama cevabı LLM'i başarısız, kodla yazıldı: ${(e as Error).message}`);
+      }
+    }
+    return { status: 'info', infoKind: q.kind === 'list' ? 'apps' : 'find_app', answer: answer || facts.text, info: { facts: facts.facts, writtenBy: answer ? 'llm' : 'code' } };
+  }
+
   private async llmChoose(question: string, pool: SearchResult[], s: Session): Promise<{ appId: string; reason: string }> {
     const user = { key: 'service', headers: {} };
     const lines: string[] = [];
@@ -6829,7 +6929,7 @@ export class AgentService {
       parts.push(`  eşleşen kelimeler: ${c.hits.map((h) => `${h.term}→${h.matched}`).join(', ') || '-'}`);
       lines.push(parts.join('\n'));
     }
-    const text = this.prompt()
+    const text = this.prompt('router')
       .replace('{{question}}', question)
       .replace('{{candidates}}', lines.join('\n'))
       .replace('{{previous}}', s.appTitle ? `${s.appTitle} (${s.appId})` : '-');
@@ -6852,6 +6952,8 @@ const STAGE_LABELS: Record<string, string> = {
   list_apps: 'Uygulamalar okunuyor',
   find_app: 'Uygun uygulama aranıyor',
   choose_app: 'Uygulama seçiliyor (LLM)',
+  app_question: 'Soru türü belirleniyor',
+  app_answer: 'Cevap hazırlanıyor',
   ask: 'Soru uygulamada cevaplanıyor',
 };
 
@@ -8027,7 +8129,9 @@ export interface AppConfig {
     clarifyQuestion: string;
     noAppAnswer: string;
     switchedNote: string;
-    prompts: { router: string };
+    prompts: { router: string; appQuestion: string; appAnswer: string };
+    /** Uygulama soruları: LLM'in yazdığı en uzun liste (uzununu kod yazar), yükleme zamanının saat dilimi */
+    appInfo?: { listRows?: number; timeZone?: string };
   };
   llm: LlmConfig;
   /** Ajanın LLM çağrıları için ayrı uç (ör. hızlı OpenAI uyumlu uç). Boşsa llm kullanılır. */
@@ -8097,7 +8201,7 @@ export function loadConfig(root = process.cwd()): AppConfig {
   cfg.catalog.propsFile = abs(cfg.catalog.propsFile);
   cfg.catalog.file = abs(cfg.catalog.file);
   cfg.catalog.qrs.certDir = abs(cfg.catalog.qrs.certDir);
-  cfg.agent.prompts.router = abs(cfg.agent.prompts.router);
+  for (const k of ['router', 'appQuestion', 'appAnswer'] as const) cfg.agent.prompts[k] = abs(cfg.agent.prompts[k]);
   cfg.llm.tls.caFile = abs(cfg.llm.tls.caFile);
   return cfg;
 }
@@ -9205,6 +9309,7 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as path from 'path';
 import request from 'supertest';
+import { findFacts } from '../src/agent/app-question';
 import { AppModule } from '../src/app.module';
 import { ToolErrorFilter } from '../src/common/tool-error.filter';
 import { AppConfig, loadConfig } from '../src/config/app-config';
@@ -9356,6 +9461,68 @@ describe('ajan: oturumda uygulama değişimi', () => {
     resolver.ask = orig;
     expect((await ask('mobil kanaldan gelen şikayet sayısı')).app.id).toBe('demo-talep');
     await app.close();
+  });
+});
+
+describe('ajan: uygulama soruları', () => {
+  const post = (app: INestApplication, question: string, extra: object = {}) => request(app.getHttpServer()).post('/agent/ask').send({ question, debug: true, ...extra }).then((x) => x.body);
+
+  it('LLM yokken: yetkili uygulamalar listelenir, konu aranır, veri sorusu etkilenmez; resolver ask çağrılmaz', async () => {
+    const { app, resolver } = await makeApp();
+    const l = await post(app, 'Hangi uygulamalara yetkim var?');
+    expect(l).toMatchObject({ status: 'info', infoKind: 'apps' });
+    expect(l.answer).toContain('**5** uygulama');
+    expect(l.answer).toContain('| Finans Bakiye | Açıklaması girilmemiş |');
+    expect(l.answer).not.toMatch(/İnsan Kaynakları|QVD Üretim/);
+    const f = await post(app, 'Talep verisi hangi uygulamada?');
+    expect(f).toMatchObject({ status: 'info', infoKind: 'find_app' });
+    expect(f.answer).toContain('Müşteri Talepleri');
+    expect(f.answer).not.toContain('Finans');
+    expect((await post(app, 'izin verisi hangi uygulamada?')).answer).toContain('bulamadım');
+    expect((await post(app, 'neler sorabilirim?')).answer).toContain('Olay Yönetimi');
+    expect(resolver.calls.some((c) => c.op === 'ask')).toBe(false);
+    expect((await post(app, 'hangi uygulamada en çok olay açıldı')).status).toBe('answered');
+    // oturumda uygulama varken "neler sorabilirim" o uygulamaya gider
+    await post(app, 'nolimit takımının olay sayısı', { conversationId: 'q' });
+    expect((await post(app, 'neler sorabilirim?', { conversationId: 'q' })).app).toMatchObject({ id: 'demo-olay', reason: 'context' });
+    await app.close();
+  });
+
+  it('LLM türü belirler ve yazar; açıklamayı değiştirirse kodun metni gösterilir', async () => {
+    const steps: string[] = [];
+    let kind: object = { kind: 'find', topic: 'olay' };
+    let text = '';
+    const llm: LlmClient = {
+      chat: async (_m: ChatMessage[], o: ChatOptions): Promise<ChatResult> => {
+        steps.push(o.step);
+        return o.step === 'appQuestion' ? { text: '', json: kind, elapsedMs: 1 } : { text, elapsedMs: 1 };
+      },
+    };
+    const { app } = await makeApp({ llm });
+    text = 'Olay verisi **Olay Yönetimi** uygulamasında: Olay (incident) kayıtları: takım, statü, öncelik, çözüm süresi.';
+    const a = await post(app, 'olaylara hangi rapordan bakabilirim?');
+    expect(a.info.writtenBy).toBe('llm');
+    expect(a.answer).toBe(text);
+    text = '**Olay Yönetimi** uygulamasında tüm arızalar var.';
+    const b = await post(app, 'olaylara hangi rapordan bakabilirim?');
+    expect(b.info.writtenBy).toBe('code');
+    expect(b.answer).toContain('Olay (incident) kayıtları: takım, statü, öncelik, çözüm süresi.');
+    kind = { kind: 'none', topic: '' };
+    expect((await post(app, 'hangi uygulamada en çok olay açıldı')).status).toBe('answered');
+    steps.length = 0;
+    await post(app, 'nolimit takımının olay sayısı');
+    expect(steps).not.toContain('appQuestion'); // uygulama kelimesi geçmeyen soruya ek LLM çağrısı yok
+    await app.close();
+  });
+
+  it('kullanıcı ayrımı varken yalnız örnek değerden eşleşen uygulama gösterilmez', () => {
+    const e = { appId: 'a', title: 'Satış', topics: [], preferred: false, preferredFor: [], fields: [], harvested: true };
+    const r = { appId: 'a', title: 'Satış', score: 5, preferred: false, preferredFor: [], hits: [{ term: 'gizli', matched: 'Gizli Proje', where: 'Proje değeri', score: 5 }] };
+    const o = { listRows: 20, timeZone: 'Europe/Istanbul', minScore: 2 };
+    expect(findFacts('q', 'gizli', [r], [e], { ...o, allowValues: false })).toBeUndefined();
+    const f = findFacts('q', 'gizli', [r], [e], { ...o, allowValues: true })!;
+    expect(f.text).toContain('Proje alanı');
+    expect(f.text).not.toContain('Gizli Proje');
   });
 });
 
@@ -9663,4 +9830,272 @@ describe('hasat kataloğu: script değişkenleri', () => {
 }
 
 <<<<<<<<<< BUNDLE END: tsconfig.json >>>>>>>>>>
+
+<<<<<<<<<< BUNDLE FILE: config/prompts/uygulama-cevaplayici.txt >>>>>>>>>>
+Kullanıcı, hangi Qlik uygulamalarını kullanabileceğini ya da bir konunun hangi uygulamada olduğunu soruyor.
+Sana SORU ve servisin topladığı BİLGİLER (JSON) verilir. BİLGİLER'i kısa, düzgün biçimlendirilmiş Türkçe bir cevap olarak yaz.
+
+KURALLAR
+1) YALNIZCA BİLGİLER'i kullan; uygulama, açıklama ya da yorum EKLEME.
+2) Uygulama adlarını ve açıklamaları KELİMESİ KELİMESİNE kopyala. Tarihleri ve sayıları verildiği biçimde bırak.
+3) Listedeki uygulamaların HEPSİNİ yaz. Açıklama "Açıklaması girilmemiş" ise öyle yaz, tahmin etme.
+4) Önce soruyu cevaplayan bir cümle, sonra ilk sütunu uygulama adı olan bir Markdown tablo (Uygulama, Açıklama, Konu ya da Konuyla ilgili, Stream, Son yükleme; hiçbir uygulamada olmayan sütunu yazma). Tek uygulama varsa tablo yerine cümle ve kısa maddeler de olur.
+5) "uygulamalarTablosunuKodYazar": true ise tabloyu servis ekler: yalnızca giriş cümlesini yaz.
+6) JSON, anahtar adı, başlık (#), giriş ve kapanış sözü yazma.
+7) ÖNCEKİ HATA doluysa önceki cevabın reddedilmiştir; yazan sorunları düzelterek cevabı baştan yaz.
+
+<<<<<<<<<< BUNDLE END: config/prompts/uygulama-cevaplayici.txt >>>>>>>>>>
+
+<<<<<<<<<< BUNDLE FILE: config/prompts/uygulama-sorusu.txt >>>>>>>>>>
+Kullanıcı, birden çok Qlik uygulamasındaki verilere soru sorabildiği bir asistanla konuşuyor. Mesajın UYGULAMALARIN KENDİSİNİ mi, yoksa veriyi mi sorduğuna karar ver.
+SADECE şu biçimde tek bir JSON nesnesi döndür: {"kind": "list"|"find"|"none", "topic": "<konu ya da boş metin>"}
+
+- "list": hangi uygulamaları görebildiğini / kullanabildiğini soruyor. "Hangi uygulamalara yetkim var?", "Uygulamaları listele". topic "".
+- "find": bir konunun, ölçünün ya da alanın hangi uygulamada olduğunu soruyor. "İzin verisi hangi uygulamada?" → topic "izin". "Çözüm süresine hangi rapordan bakabilirim?" → topic "çözüm süresi".
+- "none": diğer her şey:
+  * veri sorusu ("Satış uygulamasında geçen ay ciro ne kadar?", "Hangi uygulamada en çok olay açıldı?": burada uygulama, verideki bir alandır),
+  * tek bir uygulamanın içeriği ("Bu uygulamada neler sorabilirim?", "Bu uygulamada hangi ölçüler var?").
+Emin değilsen "none" yaz.
+
+ÖNCEKİ SORU: {{previous}}
+MESAJ: {{question}}
+
+<<<<<<<<<< BUNDLE END: config/prompts/uygulama-sorusu.txt >>>>>>>>>>
+
+<<<<<<<<<< BUNDLE FILE: src/agent/app-question.ts >>>>>>>>>>
+import type { CatalogEntry, SearchResult } from '../catalog/catalog-search';
+import { normalize } from '../text/normalize';
+import { FactEntry, FactSpec, factTable } from './fact-check';
+
+/** list: hangi uygulamalara yetkim var / neler sorabilirim · find: konu hangi uygulamada · none: veri sorusu ya da seçili uygulamanın kendisi */
+export interface AppQuestion {
+  kind: 'list' | 'find' | 'none';
+  topic: string;
+}
+
+/** Uygulamaların kendisi sorulmuş olabilir mi: LLM'e yalnız bu durumda sorulur (diğer sorulara ek gecikme yok) */
+export function maybeAppQuestion(question: string): boolean {
+  const q = normalize(question);
+  return /\b(?:uygulama|rapor|dashboard|app)\w*/.test(q) && /\b(?:hangi|ne|neler|nelere|liste\w*|goster|var|yetki\w*|eris\w*|gorebil\w*|kac|nerede)\b/.test(q);
+}
+
+/** LLM yokken / LLM hata verince açık kalıplar */
+export function appQuestionFromText(question: string): AppQuestion {
+  const q = normalize(question);
+  const app = '(?:uygulama|rapor|dashboard|app)';
+  if (/\b(?:yetki|eris|gorebil|kullanabil|acabil)\w*/.test(q) && new RegExp(`\\b(?:hangi|ne|kac) ${app}|\\b${app}(?:lar|ler)`).test(q)) return { kind: 'list', topic: '' };
+  if (new RegExp(`\\b${app}(?:lari|lar|lerimi|larimi) (?:listele|goster|neler)|\\bhangi ${app}(?:lar)? var$`).test(q)) return { kind: 'list', topic: '' };
+  if (new RegExp(`\\bhangi ${app}(?:da|sinda|larda|larinda)(?: (?:var|bulunur|bulunuyor|yer aliyor|gecer|geciyor))?$`).test(q)) {
+    return { kind: 'find', topic: question.replace(/[?"“”]/g, '').replace(/(?<!\p{L})hangi\s+\p{L}+.*$/iu, '').trim() };
+  }
+  return { kind: 'none', topic: '' };
+}
+
+export function parseAppQuestion(raw: unknown): AppQuestion | undefined {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  if (o.kind !== 'list' && o.kind !== 'find' && o.kind !== 'none') return undefined;
+  return { kind: o.kind, topic: typeof o.topic === 'string' ? o.topic.trim() : '' };
+}
+
+/** Oturumda uygulama yokken uygulama eşleşmeyen genel sorular: "neler sorabilirim", "veri ne zaman yüklendi" → liste */
+export function isGeneralQuestion(question: string): boolean {
+  const q = normalize(question);
+  return /\b(?:ne|neler|neleri) (?:sorabil|yapabil|bil)|\bhangi sorular|\bnasil yardim|(?:\bne zaman|\bson)\b.*\b(?:yuklen|yukleme|guncellen|guncelleme|yenilen)/.test(q);
+}
+
+export interface AppFacts {
+  facts: Record<string, unknown>;
+  spec: FactSpec;
+  /** Uzun liste: tabloyu kod yazar */
+  table?: string;
+  text: string;
+}
+
+const NO_DESC = 'Açıklaması girilmemiş';
+const one = (x: string) => x.replace(/\s+/g, ' ').trim();
+
+export function whenText(iso: string | undefined, timeZone: string): string | undefined {
+  const d = iso ? new Date(iso) : undefined;
+  if (!d || Number.isNaN(d.getTime())) return undefined;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.day}.${p.month}.${p.year} ${p.hour}:${p.minute}`;
+}
+
+function build(question: string, head: Record<string, unknown>, lead: string, apps: CatalogEntry[], matched: Map<string, string>, o: { listRows: number; timeZone: string }): AppFacts {
+  const rows = apps.map((a) => ({
+    ad: a.title,
+    açıklama: a.description ? one(a.description) : undefined,
+    konu: a.topics.join(', ') || undefined,
+    stream: a.stream,
+    sonYükleme: whenText(a.lastReloadTime, o.timeZone),
+    eşleşen: matched.get(a.appId),
+  }));
+  const long = rows.length > o.listRows;
+  const find = matched.size > 0;
+  const table = factTable(['Uygulama', 'Açıklama', find ? 'Konuyla ilgili' : 'Konu', 'Stream', 'Son yükleme'], rows.map((r) => [r.ad, r.açıklama ?? NO_DESC, find ? r.eşleşen : r.konu, r.stream, r.sonYükleme]));
+  const facts: Record<string, unknown> = {
+    ...head,
+    uygulamalar: (long ? rows.slice(0, 5) : rows).map((r) => Object.fromEntries(Object.entries({ ...r, açıklama: r.açıklama ?? NO_DESC }).filter(([, v]) => v !== undefined))),
+    ...(long ? { uygulamalarTablosunuKodYazar: true } : {}),
+  };
+  const entries: FactEntry[] = rows.map((r) => ({ name: r.ad, ...(r.açıklama ? { def: r.açıklama } : {}), texts: [NO_DESC, r.konu ?? '', r.stream ?? '', r.sonYükleme ?? '', r.eşleşen ?? ''] }));
+  return {
+    facts,
+    spec: { source: `${JSON.stringify(facts)} ${question}`, entries: long ? [] : entries, requireAll: !long, verbatim: [], requireMissingNote: false },
+    ...(long ? { table } : {}),
+    text: [lead, table].join('\n\n'),
+  };
+}
+
+export function listFacts(question: string, apps: CatalogEntry[], o: { listRows: number; timeZone: string }): AppFacts {
+  const sorted = [...apps].sort((a, b) => a.title.localeCompare(b.title, 'tr'));
+  return build(question, { erişilebilenUygulamaSayısı: apps.length }, `Soru sorabileceğiniz **${apps.length}** uygulama var:`, sorted, new Map(), o);
+}
+
+/**
+ * Konunun geçtiği uygulamalar. Katalogdaki örnek değerler servis kullanıcısıyla toplandığı için yalnız değerden eşleşen
+ * uygulama gösterilmez (kullanıcının göremediği bir değerin varlığı belli olmasın); allowValues: kullanıcı ayrımı yoksa.
+ */
+export function findFacts(question: string, topic: string, found: SearchResult[], apps: CatalogEntry[], o: { listRows: number; timeZone: string; minScore: number; allowValues: boolean }): AppFacts | undefined {
+  const isValue = (w: string) => / değeri$/.test(w);
+  const scored = found
+    .map((f) => {
+      const hits = f.hits.filter((h) => o.allowValues || !isValue(h.where));
+      return { f, hits, score: hits.reduce((n, h) => n + h.score, 0) };
+    })
+    .filter((x) => x.hits.length && x.score >= o.minScore)
+    .sort((a, b) => b.score - a.score);
+  const top = scored[0];
+  if (!top) return undefined;
+  const keep = scored.filter((x) => x.score * 2 >= top.score).slice(0, 5);
+  const matched = new Map(
+    keep.map((x) => [
+      x.f.appId,
+      [...new Set(x.hits.map((h) => (/^alan /.test(h.where) ? `${h.where.replace(/^alan /, '').replace(/ açıklaması$/, '')} alanı` : isValue(h.where) ? `${h.where.replace(/ değeri$/, '')} alanı` : h.where)))].join(', '),
+    ]),
+  );
+  const list = keep.map((x) => apps.find((a) => a.appId === x.f.appId)).filter((a): a is CatalogEntry => !!a);
+  return build(question, { arananKonu: topic, bulunanUygulamaSayısı: list.length }, `"${topic}" konusu şu ${list.length > 1 ? 'uygulamalarda' : 'uygulamada'} var:`, list, matched, o);
+}
+
+<<<<<<<<<< BUNDLE END: src/agent/app-question.ts >>>>>>>>>>
+
+<<<<<<<<<< BUNDLE FILE: src/agent/fact-check.ts >>>>>>>>>>
+/**
+ * Bilgi cevaplarının denetimi: bilgileri kod toplar, LLM yalnızca cümleye döker. Bu dosya LLM'in yazdığı metinde tanımların,
+ * adların, tarihlerin ve sayıların değişmediğini kontrol eder. Sorun dönerse cevap bir kez yeniden yazdırılır, yine olmazsa
+ * kodun kendi metni gösterilir. (qlik-ai-resolver deposundaki src/core/answer/fact-check.ts dosyasının kopyası; birlikte güncelleyin.)
+ */
+export interface FactEntry {
+  name: string;
+  /** Tanım/açıklama; cevapta birebir geçmeli */
+  def?: string;
+  /** Satırda geçebilecek diğer bilgiler (hesaplama, eş anlamlılar, örnek değerler …) */
+  texts: string[];
+}
+
+export interface FactSpec {
+  /** LLM'e verilen bilgilerin tamamı (JSON) ve soru: cevaptaki her sayı, tarih ve liste adı burada geçmeli */
+  source: string;
+  entries: FactEntry[];
+  /** Tüm kayıt adları (ve tanımları) cevapta geçmeli mi (uzun listede tabloyu kod yazar: false) */
+  requireAll: boolean;
+  /** Cevapta aynen geçmesi gereken diğer metinler (tarih, uygulama açıklaması …) */
+  verbatim: string[];
+  /** Tanımı olmayan kayıt var ve bu cevapta söylenmeli */
+  requireMissingNote: boolean;
+}
+
+/** Biçim farklarını (kalın, tablo çizgisi, tırnak, boşluk, büyük/küçük harf) yok sayan karşılaştırma metni */
+export function flat(x: string): string {
+  return x
+    .replace(/\\([|*_`#\\])/g, '$1')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/[*`|]/g, ' ')
+    .replace(/[“”„«»]/g, '"')
+    .replace(/[‘’´]/g, "'")
+    .toLocaleLowerCase('tr-TR')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+const bare = (x: string) => flat(x).replace(/[\s.;,:]+$/, '');
+
+const NUM = /\d+(?:[.,:]\d+)*/g;
+const MONTH = /(?<!\p{L})(?:ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık)/gu;
+const MISSING = /(?:tanım|açıklama)[^.\n]{0,60}(?:girilmemiş|girilmedi|yok|bulunmuyor|bulunmamakta)/u;
+const residual = (x: string) => (x.match(/\p{L}{3,}/gu) ?? []).length;
+/** Liste satırında ad dışında serbestçe yazılabilecek en fazla kelime; fazlası kaynağı olmayan bir açıklamadır */
+const FREE_WORDS = 7;
+
+/** Tablo satırları ve maddeler: ilk hücre / kalın baş kısım = satırın adı */
+function keyedLines(answer: string): Array<{ key: string; line: string }> {
+  const out: Array<{ key: string; line: string }> = [];
+  const lines = answer.split(/\r?\n/);
+  lines.forEach((l, i) => {
+    if (/^\s*\|/.test(l)) {
+      const sep = (x: string | undefined) => /^\s*\|[\s:|-]+\|?\s*$/.test(x ?? '');
+      if (sep(l) || sep(lines[i + 1])) return; // ayraç ve başlık
+      const cells = l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim());
+      if (cells.length > 1 && /^\d*$/.test(cells[0])) cells.shift(); // "#" sütunu
+      if (cells[0]) out.push({ key: cells[0], line: l });
+      return;
+    }
+    const b = /^\s*(?:[-*•]|\d+[.)])\s+\*\*(.+?)\*\*/.exec(l);
+    if (b) out.push({ key: b[1], line: l });
+  });
+  return out;
+}
+
+/** Boş dizi: cevap bilgilere uyuyor. Metinler LLM'e "ÖNCEKİ HATA" olarak gider. */
+export function factIssues(answer: string, spec: FactSpec): string[] {
+  const out: string[] = [];
+  const a = flat(answer);
+  if (!a) return ['Cevap boş.'];
+  const src = flat(spec.source.replace(/\\"/g, '"').replace(/\\n/g, ' '));
+
+  for (const v of spec.verbatim) if (bare(v) && !a.includes(bare(v))) out.push(`Şu metin aynen geçmeli: "${v}"`);
+  if (spec.requireAll) {
+    for (const e of spec.entries) {
+      if (!a.includes(bare(e.name))) out.push(`"${e.name}" cevapta yok.`);
+      else if (e.def && !a.includes(bare(e.def))) out.push(`"${e.name}" tanımı değiştirilmiş ya da yazılmamış. Aynen yaz: "${e.def}"`);
+    }
+    if (spec.requireMissingNote && !MISSING.test(a)) out.push('Tanımı olmayan alan için "tanımı girilmemiş" yazılmalı.');
+  }
+
+  const nums = new Set(src.match(NUM) ?? []);
+  const text = answer.replace(/^\s*\d+[.)]\s/gm, ' ').replace(/^(\s*\|)\s*\d+\s*\|/gm, '$1');
+  for (const n of new Set(text.match(NUM) ?? [])) if (!nums.has(n)) out.push(`"${n}" BİLGİLER'de yok; sayıları ve tarihleri aynen yaz.`);
+  const months = new Set(src.match(MONTH) ?? []);
+  for (const m of new Set(a.match(MONTH) ?? [])) if (!months.has(m)) out.push(`"${m}" BİLGİLER'de yok; tarihleri verildiği biçimde yaz.`);
+
+  const byName = new Map(spec.entries.map((e) => [bare(e.name), e]));
+  for (const { key, line } of keyedLines(answer)) {
+    const k = bare(key);
+    const e = byName.get(k);
+    if (!e) {
+      if (k && !src.includes(k)) out.push(`"${key}" BİLGİLER'de yok.`);
+      continue;
+    }
+    let rest = flat(line).replace(k, ' ');
+    const hasDef = !!e.def && rest.includes(bare(e.def));
+    for (const t of [e.def, ...e.texts].filter((x): x is string => !!x).sort((x, y) => y.length - x.length)) rest = rest.split(bare(t)).join(' ');
+    if (!hasDef && !MISSING.test(flat(line)) && residual(rest) > FREE_WORDS) out.push(e.def ? `"${e.name}" tanımı değiştirilmiş. Aynen yaz: "${e.def}"` : `"${e.name}" için BİLGİLER'de olmayan bir açıklama yazılmış.`);
+  }
+  return [...new Set(out)];
+}
+
+const cell = (v: unknown) => (v === undefined || v === null || v === '' ? '–' : String(v).replace(/\|/g, '/').replace(/\s+/g, ' ').trim());
+
+/** Kodla yazılan Markdown tablo */
+export function factTable(columns: string[], rows: Array<Array<string | undefined>>): string {
+  if (!rows.length) return '';
+  return [columns, columns.map(() => '---'), ...rows].map((r) => `| ${r.map(cell).join(' | ')} |`).join('\n');
+}
+
+/** LLM metnindeki tabloyu atar (uzun listede tabloyu kod yazar) */
+export function withoutTables(answer: string): string {
+  return answer.split(/\r?\n/).filter((l) => !/^\s*\|/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+<<<<<<<<<< BUNDLE END: src/agent/fact-check.ts >>>>>>>>>>
 

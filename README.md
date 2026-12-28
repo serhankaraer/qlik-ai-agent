@@ -45,11 +45,22 @@ dağıtımda default.json ezilse de korunur).
 Yanıt durumları: resolver'ınkiler (`answered`, `clarify`, `rejected`, …) ve ajanınkiler:
 - `clarify` + `clarifyKind:"app"`: hangi uygulama? `options` uygulama adları. Kullanıcı adı, numarayı (1, 2…) ya da
   `clarification` alanında seçeneği gönderir; bekleyen soru seçilen uygulamada çalışır.
+- `info` + `infoKind: "apps" | "find_app"`: uygulamaların kendisi soruldu (aşağıda). Oturumdaki uygulama değişmez.
 - `no_app`: hiçbir uygulama eşleşmedi (`agent.noAppAnswer`).
 
 Her yanıtta `app: {id, title, reason, detail}` ve `agent: {plan.steps, candidates, steps}` bulunur.
 `reason`: `explicit` (appId verildi) · `user_choice` · `context` (oturumdaki uygulama) · `score` · `preferred` (Ana_App) · `llm` · `only_app`.
 Uygulama değiştiyse `appSwitched:true` ve `note` döner.
+
+## Uygulama soruları
+
+"Hangi uygulamalara yetkim var?" ve "İzin verisi hangi uygulamada?" sorularını ajan cevaplar, resolver'a gitmez.
+
+- **Tür:** mesajda uygulama/rapor/dashboard ve bir soru kelimesi varsa kısa bir LLM çağrısı karar verir (`llm.steps.appQuestion`); LLM yoksa açık kalıplara bakılır. "Satış uygulamasında geçen ay ciro" veri sorusu olarak kalır.
+- **Bilgi:** yalnız kullanıcının erişebildiği ve ajana açık uygulamalar. Ad, açıklama, konu, stream, son yükleme katalogdan gelir. Açıklama yoksa "Açıklaması girilmemiş" yazılır.
+- **Yazım:** LLM yazar (`llm.steps.appAnswer`), kod ad, açıklama, sayı ve tarihleri denetler. İkinci denemede de hatalıysa kodun metni gösterilir. `agent.appInfo.listRows` (20) üstündeki listelerde tabloyu kod yazar.
+- **Yetki:** alan değerleri servis kimliğiyle toplandığı için kullanıcı kimliği iletiliyorsa (`resolver.forwardHeaders` doluysa) yalnız bir değerden eşleşen uygulama "hangi uygulamada" cevabına girmez.
+- Oturumda uygulama yokken hiçbir uygulamaya uymayan "neler sorabilirim" ya da "veri ne zaman yüklendi" sorusuna uygulama listesiyle cevap verilir. Oturumda uygulama varsa soru o uygulamaya (resolver'a) gider.
 
 ## Uygulama seçimi (kodla, LLM en son)
 
@@ -144,9 +155,9 @@ Ortam değişkenleri: `RESOLVER_FORWARD_HEADERS` (virgüllü), `RESOLVER_SERVICE
 
 Not: alan hasadı servis kimliğiyle yapılır. Düşük kardinaliteli değerler yalnız puanlamada kullanılır, kullanıcıya gösterilmez (`summary` ucu değer döndürmez).
 
-## LLM adaptörü (yalnız uygulama seçici kullanır)
+## LLM adaptörü (uygulama seçici ve uygulama soruları)
 
-Ajan LLM'i yalnız yakın adaylar arasında karar gerektiğinde, tek çağrı olarak kullanır. `llm` ayarları resolver'dakiyle
+Ajan LLM'i yakın adaylar arasında karar gerektiğinde ve uygulama sorularında (tür + cevap yazımı) kullanır. `llm` ayarları resolver'dakiyle
 aynıdır, ek olarak:
 
 | Ayar | Anlamı |
@@ -194,7 +205,9 @@ ajanı `RESOLVER_URL` ile ona bağlamak da mümkün (resolver `/ask` için LLM i
 - `src/agent/agent.service.ts`: akış, karar, oturum · `src/agent/identity.ts`: kullanıcı takma noktası
 - `src/catalog/`: `catalog-source.ts` (arayüz), `harvest-catalog.ts`, `catalog-search.ts` (puanlama), `props-source.ts` (QRS/dosya)
 - `src/resolver/resolver-client.ts`: HTTP + mock resolver · `src/llm/llm-client.ts`: LLM adaptörü
-- `config/default.json`, `config/prompts/uygulama-secici.txt` (repo kökündeki `uygulama-secici-prompt.md` ile aynı tutun)
+- `config/default.json`, `config/prompts/uygulama-secici.txt` (repo kökündeki `uygulama-secici-prompt.md` ile aynı tutun);
+  `uygulama-sorusu.txt` ve `uygulama-cevaplayici.txt` için de kökte aynı adlı `-prompt.md` dosyaları var
+- `src/agent/app-question.ts`: uygulama soruları · `src/agent/fact-check.ts`: cevap denetimi (resolver'daki dosyanın kopyası)
 
 ## Gerçek ortamda doğrulananlar
 
