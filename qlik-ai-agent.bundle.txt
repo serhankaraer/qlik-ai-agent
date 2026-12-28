@@ -151,13 +151,26 @@ Ajandaki katalog yalnız find_app'in ihtiyacı kadardır; tanım/lineage/yöneti
 
 ## Yetki
 
-Şimdi herkes resolver'ın servis kullanıcısıyla çalışır (resolver tarafında `StaticIdentityResolver`). Takma noktası:
-`resolver.forwardHeaders` (ör. `["authorization"]`): kullanıcı isteğindeki bu başlıklar resolver'a aynen iletilir ve
-ajan cache'leri kullanıcıya özel anahtarlanır (`src/agent/identity.ts`). Resolver kullanıcı bazlı kimliğe geçince
-uygulama listesi (QMC yetkisi) ve section access kullanıcının oturumunda uygulanır.
+Resolver `identity.mode = static` ise herkes resolver'ın servis kullanıcısıyla çalışır. Resolver `qps` modundayken (Qlik virtual proxy oturum çerezi; ayrıntı resolver README'sinde "Kullanıcı kimliği ve section access") ajanda şunlar ayarlanır:
 
-Not: alan hasadı servis kimliğiyle yapılır; düşük kardinaliteli değerler yalnız puanlamada kullanılır, kullanıcıya
-gösterilmez (`summary` ucu değer döndürmez).
+```json
+{
+  "server": { "corsOrigins": ["https://ai-asistan.sirket.local"] },
+  "resolver": {
+    "forwardHeaders": ["cookie"],
+    "serviceHeaders": { "X-Ai-User": "INTERNAL\\sa_engine", "X-Ai-Secret": "<resolver identity.sharedSecret>" }
+  }
+}
+```
+
+- `forwardHeaders`: kullanıcı isteğindeki bu başlıklar resolver'a aynen iletilir. Tarayıcının Qlik çerezi resolver'a gider; uygulama listesi (QMC yetkisi) ve section access o kullanıcının oturumunda uygulanır. Ajan uygulama seçerken yalnız kullanıcının `GET /apps` listesindeki uygulamalara bakar.
+- Kullanıcı anahtarı iletilen başlıkların SHA-256 özetidir, çerez düz metin olarak önbellek anahtarlarına girmez. Ajan oturumu (konuşma) `kullanıcı|conversationId` ile tutulur.
+- `serviceHeaders`: katalog toplama (servis kullanıcısı) çağrılarına eklenir, resolver bunları gizli anahtarla doğrular.
+- `corsOrigins`: verilirse CORS yalnız bu adreslere ve çerezli (credentials) açılır. Sohbet ekranı ajana çerezle bağlanır. Boşsa eski davranış geçerlidir: her yerden, çerezsiz.
+
+Ortam değişkenleri: `RESOLVER_FORWARD_HEADERS` (virgüllü), `RESOLVER_SERVICE_HEADERS` (JSON), `CORS_ORIGINS` (virgüllü).
+
+Not: alan hasadı servis kimliğiyle yapılır. Düşük kardinaliteli değerler yalnız puanlamada kullanılır, kullanıcıya gösterilmez (`summary` ucu değer döndürmez).
 
 ## LLM adaptörü (yalnız uygulama seçici kullanır)
 
@@ -247,20 +260,23 @@ QRS (QMC özel özellikleri) için QMC > Certificates > Export ile alınan `clie
     "port": 3100,
     "globalPrefix": "",
     "errorsAsHttp200": true,
-    "bodyLimit": "2mb"
+    "bodyLimit": "2mb",
+    "corsOrigins": [],
+    "_aciklama_cors": "Sohbet ekranının (resolver /ui) adresi, ör. [\"https://ai-asistan.sirket.local\"]. Verilirse tarayıcı Qlik oturum çerezini ajana gönderebilir (credentials). Ortam: CORS_ORIGINS (virgüllü)."
   },
   "resolver": {
     "mode": "http",
     "url": "http://localhost:3000",
     "headers": {},
     "forwardHeaders": [],
+    "serviceHeaders": {},
     "timeoutMs": 600000,
     "tls": {
       "rejectUnauthorized": true,
       "caFile": null
     },
     "mockFixture": "./fixtures/demo-catalog.json",
-    "_aciklama": "mode: http (qlik-ai-resolver servisi) | mock (fixtures/demo-catalog.json, Qlik/LLM gerekmez). forwardHeaders: kullanıcı isteğindeki bu başlıklar resolver'a iletilir (kullanıcı bazlı yetki için takma noktası; şimdilik boş = servis kullanıcısı). Ortam: RESOLVER_MODE, RESOLVER_URL, RESOLVER_HEADERS."
+    "_aciklama": "mode: http (qlik-ai-resolver servisi) | mock (fixtures/demo-catalog.json, Qlik/LLM gerekmez). forwardHeaders: kullanıcı isteğindeki bu başlıklar resolver'a iletilir (kullanıcı bazlı yetki). Resolver identity.mode=qps ise forwardHeaders [\"cookie\"] yapın: kullanıcının Qlik oturum çerezi resolver'a gider, uygulama listesi ve section access o kullanıcıya göre çalışır. serviceHeaders: katalog toplama (servis kullanıcısı) çağrılarına eklenir, ör. {\"X-Ai-User\": \"INTERNAL\\\\sa_engine\", \"X-Ai-Secret\": \"<resolver identity.sharedSecret>\"}. Ortam: RESOLVER_MODE, RESOLVER_URL, RESOLVER_HEADERS, RESOLVER_SERVICE_HEADERS (JSON), RESOLVER_FORWARD_HEADERS (virgüllü)."
   },
   "catalog": {
     "gate": "qrs-property",
@@ -6534,6 +6550,8 @@ interface AppOption {
 
 /** Ajan oturumu: seçili uygulama, bekleyen uygulama sorusu, son turlar */
 interface Session {
+  /** Oturum anahtarı: kullanıcı|conversationId (başka kullanıcının conversationId'si başka oturumdur) */
+  key?: string;
   appId?: string;
   appTitle?: string;
   /** Son resolver cevabı clarify ise sonraki mesaj aynı uygulamada kalır */
@@ -6598,12 +6616,12 @@ export class AgentService {
     this.sessions = new LruCache<Session>(cfg.agent.maxSessions, cfg.agent.sessionTtlMs);
   }
 
-  reset(id: string) {
-    this.sessions.delete(id);
+  reset(user: UserContext, id: string) {
+    this.sessions.delete(`${user.key}|${id}`);
   }
 
-  session(id: string): Session | undefined {
-    return this.sessions.get(id);
+  session(user: UserContext, id: string): Session | undefined {
+    return this.sessions.get(`${user.key}|${id}`);
   }
 
   private prompt(): string {
@@ -6615,7 +6633,9 @@ export class AgentService {
     const t0 = Date.now();
     const a = this.cfg.agent;
     const conversationId = req.conversationId?.trim() || randomUUID();
-    const s: Session = this.sessions.get(conversationId) ?? { turns: [] };
+    const skey = `${user.key}|${conversationId}`;
+    const s: Session = this.sessions.get(skey) ?? { turns: [] };
+    s.key = skey;
     const steps: AgentStep[] = [];
     const emit = (e: Json) => {
       try {
@@ -6729,7 +6749,7 @@ export class AgentService {
 
   private finish(id: string, s: Session, question: string, body: Json, steps: AgentStep[], candidates: SearchResult[], route: Route | undefined, debug?: boolean): Json {
     s.turns = [...s.turns, { question, appId: route?.appId, status: String(body.status), at: Date.now() }].slice(-this.cfg.agent.historyTurns);
-    this.sessions.set(id, s);
+    this.sessions.set(s.key ?? id, s);
     return {
       ...body,
       conversationId: id,
@@ -6838,6 +6858,7 @@ const STAGE_LABELS: Record<string, string> = {
 <<<<<<<<<< BUNDLE END: src/agent/agent.service.ts >>>>>>>>>>
 
 <<<<<<<<<< BUNDLE FILE: src/agent/identity.ts >>>>>>>>>>
+import { createHash } from 'crypto';
 import type { AppConfig } from '../config/app-config';
 import type { UserContext } from '../resolver/resolver-client';
 
@@ -6860,7 +6881,8 @@ export class ForwardingUserResolver implements UserResolver {
       const v = headers[h.toLowerCase()];
       if (v !== undefined) out[h] = Array.isArray(v) ? v.join(', ') : v;
     }
-    const key = Object.keys(out).length ? Object.entries(out).map(([k, v]) => `${k}=${v}`).join('|') : 'service';
+    // anahtar başlıkların özeti (çerez/oturum kimliği düz metin olarak önbellek anahtarlarında ve loglarda dolaşmasın)
+    const key = Object.keys(out).length ? 'u:' + createHash('sha256').update(Object.entries(out).map(([k, v]) => `${k}=${v}`).join('|')).digest('hex').slice(0, 32) : 'service';
     return { key, headers: out };
   }
 }
@@ -6969,9 +6991,9 @@ export class AgentController {
 
   @Post('agent/ask/reset')
   @HttpCode(200)
-  reset(@Body() body: Record<string, unknown>) {
+  reset(@Body() body: Record<string, unknown>, @Req() req: Request) {
     const id = str(body?.conversationId, 'conversationId');
-    this.agent.reset(id);
+    this.agent.reset(this.users.resolve(req.headers), id);
     return { ok: true, conversationId: id };
   }
 
@@ -7914,7 +7936,8 @@ export interface LlmConfig {
 }
 
 export interface AppConfig {
-  server: { port: number; globalPrefix: string; errorsAsHttp200: boolean; bodyLimit: string };
+  /** corsOrigins: tarayıcının (sohbet ekranı) bağlandığı adresler; verilirse çerezli (credentials) CORS yalnız bunlara açılır */
+  server: { port: number; globalPrefix: string; errorsAsHttp200: boolean; bodyLimit: string; corsOrigins?: string[] };
   /** qlik-ai-resolver bağlantısı (ajan araçları: /apps, /tools/get_metadata, /ask, /ask/stream) */
   resolver: {
     /** http: gerçek resolver servisi; mock: fixtures/demo-catalog.json ile sahte resolver (Qlik ve LLM gerekmez) */
@@ -7923,6 +7946,8 @@ export interface AppConfig {
     headers: Record<string, string>;
     /** Kullanıcı isteğinden resolver'a aynen iletilecek başlıklar (kullanıcı bazlı kimlik için takma noktası) */
     forwardHeaders: string[];
+    /** Servis kullanıcısıyla yapılan çağrılara (katalog toplama) eklenen başlıklar; resolver qps/header kimlik modundaysa gerekli */
+    serviceHeaders?: Record<string, string>;
     timeoutMs: number;
     tls?: TlsConfig;
     mockFixture: string;
@@ -8041,6 +8066,9 @@ export function loadConfig(root = process.cwd()): AppConfig {
   if (env.RESOLVER_MODE) cfg.resolver.mode = env.RESOLVER_MODE as AppConfig['resolver']['mode'];
   if (env.RESOLVER_URL) cfg.resolver.url = env.RESOLVER_URL;
   if (env.RESOLVER_HEADERS) cfg.resolver.headers = { ...cfg.resolver.headers, ...JSON.parse(env.RESOLVER_HEADERS) };
+  if (env.RESOLVER_SERVICE_HEADERS) cfg.resolver.serviceHeaders = { ...(cfg.resolver.serviceHeaders ?? {}), ...JSON.parse(env.RESOLVER_SERVICE_HEADERS) };
+  if (env.RESOLVER_FORWARD_HEADERS !== undefined) cfg.resolver.forwardHeaders = env.RESOLVER_FORWARD_HEADERS.split(',').map((x) => x.trim()).filter(Boolean);
+  if (env.CORS_ORIGINS !== undefined) cfg.server.corsOrigins = env.CORS_ORIGINS.split(',').map((x) => x.trim()).filter(Boolean);
   if (env.CATALOG_PROPS_SOURCE) cfg.catalog.propsSource = env.CATALOG_PROPS_SOURCE as AppConfig['catalog']['propsSource'];
   if (env.CATALOG_FILE !== undefined) cfg.catalog.file = env.CATALOG_FILE;
   if (env.QRS_URL) cfg.catalog.qrs.url = env.QRS_URL;
@@ -8421,7 +8449,10 @@ async function bootstrap() {
   app.use(json({ limit: cfg.server.bodyLimit }));
   app.useGlobalFilters(new ToolErrorFilter(cfg.server.errorsAsHttp200));
   if (cfg.server.globalPrefix) app.setGlobalPrefix(cfg.server.globalPrefix);
-  app.enableCors();
+  // Sohbet ekranı ajana doğrudan bağlanır. corsOrigins verilirse yalnız o adreslere çerezli (Qlik oturum çerezi) izin;
+  // verilmezse eski davranış (her yer, çerezsiz).
+  const origins = cfg.server.corsOrigins ?? [];
+  app.enableCors(origins.length ? { origin: origins, credentials: true } : undefined);
   app.enableShutdownHooks();
   await app.listen(cfg.server.port);
   new Logger('Bootstrap').log(`qlik-ai-agent :${cfg.server.port} portunda (resolver: ${cfg.resolver.mode} ${cfg.resolver.mode === 'http' ? cfg.resolver.url : ''}, özellikler: ${cfg.catalog.propsSource})`);
@@ -8527,8 +8558,9 @@ export class HttpResolverClient implements ResolverClient {
     return `${this.cfg.url.replace(/\/+$/, '')}/${p}`;
   }
 
+  /** Kullanıcı başlıkları; servis çağrılarında (katalog toplama) resolver.serviceHeaders (ör. X-Ai-User + X-Ai-Secret) */
   private headers(user: UserContext) {
-    return { ...this.cfg.headers, ...user.headers };
+    return { ...this.cfg.headers, ...(user.key === 'service' ? this.cfg.serviceHeaders ?? {} : {}), ...user.headers };
   }
 
   private async call(user: UserContext, method: string, p: string, body: unknown, what: string, signal?: AbortSignal): Promise<Json> {
@@ -9493,6 +9525,26 @@ describe('QRS', () => {
     ]);
     expect(m.get('a1')).toEqual({ description: 'Satış', props: { Konu: ['Satış'], Ana_App: ['Evet'] } });
     expect(m.get('a2')).toEqual({ description: undefined, props: {} });
+  });
+});
+
+describe('kullanıcı kimliği (resolver qps modu)', () => {
+  it('çerez iletilir, anahtar özetlenir; servis çağrısına serviceHeaders eklenir', async () => {
+    const { ForwardingUserResolver } = await import('../src/agent/identity');
+    const rcfg = { mode: 'http' as const, url, headers: {}, forwardHeaders: ['cookie'], serviceHeaders: { 'x-ai-user': 'INTERNAL\\sa', 'x-ai-secret': 's' }, timeoutMs: 5000, mockFixture: '' };
+    const users = new ForwardingUserResolver(rcfg);
+    const u = users.resolve({ cookie: 'X-Qlik-Session-ai=abc' });
+    expect(u.key).toMatch(/^u:[0-9a-f]{32}$/);
+    expect(u.key).not.toContain('abc');
+    expect(users.resolve({}).key).toBe('service');
+    const c = new HttpResolverClient(rcfg);
+    handler = (_b, _req, res) => json(res, { ok: true, streams: [], apps: [] });
+    await c.listApps(u);
+    const h1 = seen.pop().headers;
+    expect(h1.cookie).toBe('X-Qlik-Session-ai=abc');
+    expect(h1['x-ai-secret']).toBeUndefined();
+    await c.listApps({ key: 'service', headers: {} });
+    expect(seen.pop().headers).toMatchObject({ 'x-ai-user': 'INTERNAL\\sa', 'x-ai-secret': 's' });
   });
 });
 

@@ -123,13 +123,26 @@ Ajandaki katalog yalnız find_app'in ihtiyacı kadardır; tanım/lineage/yöneti
 
 ## Yetki
 
-Şimdi herkes resolver'ın servis kullanıcısıyla çalışır (resolver tarafında `StaticIdentityResolver`). Takma noktası:
-`resolver.forwardHeaders` (ör. `["authorization"]`): kullanıcı isteğindeki bu başlıklar resolver'a aynen iletilir ve
-ajan cache'leri kullanıcıya özel anahtarlanır (`src/agent/identity.ts`). Resolver kullanıcı bazlı kimliğe geçince
-uygulama listesi (QMC yetkisi) ve section access kullanıcının oturumunda uygulanır.
+Resolver `identity.mode = static` ise herkes resolver'ın servis kullanıcısıyla çalışır. Resolver `qps` modundayken (Qlik virtual proxy oturum çerezi; ayrıntı resolver README'sinde "Kullanıcı kimliği ve section access") ajanda şunlar ayarlanır:
 
-Not: alan hasadı servis kimliğiyle yapılır; düşük kardinaliteli değerler yalnız puanlamada kullanılır, kullanıcıya
-gösterilmez (`summary` ucu değer döndürmez).
+```json
+{
+  "server": { "corsOrigins": ["https://ai-asistan.sirket.local"] },
+  "resolver": {
+    "forwardHeaders": ["cookie"],
+    "serviceHeaders": { "X-Ai-User": "INTERNAL\\sa_engine", "X-Ai-Secret": "<resolver identity.sharedSecret>" }
+  }
+}
+```
+
+- `forwardHeaders`: kullanıcı isteğindeki bu başlıklar resolver'a aynen iletilir. Tarayıcının Qlik çerezi resolver'a gider; uygulama listesi (QMC yetkisi) ve section access o kullanıcının oturumunda uygulanır. Ajan uygulama seçerken yalnız kullanıcının `GET /apps` listesindeki uygulamalara bakar.
+- Kullanıcı anahtarı iletilen başlıkların SHA-256 özetidir, çerez düz metin olarak önbellek anahtarlarına girmez. Ajan oturumu (konuşma) `kullanıcı|conversationId` ile tutulur.
+- `serviceHeaders`: katalog toplama (servis kullanıcısı) çağrılarına eklenir, resolver bunları gizli anahtarla doğrular.
+- `corsOrigins`: verilirse CORS yalnız bu adreslere ve çerezli (credentials) açılır. Sohbet ekranı ajana çerezle bağlanır. Boşsa eski davranış geçerlidir: her yerden, çerezsiz.
+
+Ortam değişkenleri: `RESOLVER_FORWARD_HEADERS` (virgüllü), `RESOLVER_SERVICE_HEADERS` (JSON), `CORS_ORIGINS` (virgüllü).
+
+Not: alan hasadı servis kimliğiyle yapılır. Düşük kardinaliteli değerler yalnız puanlamada kullanılır, kullanıcıya gösterilmez (`summary` ucu değer döndürmez).
 
 ## LLM adaptörü (yalnız uygulama seçici kullanır)
 
