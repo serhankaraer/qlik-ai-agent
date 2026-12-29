@@ -61,7 +61,7 @@ dağıtımda default.json ezilse de korunur).
 
 | Uç | Açıklama |
 |---|---|
-| `POST /agent/ask` | `{question, conversationId?, appId?, clarification?, debug?, summarize?, maxRows?}` → resolver'ın cevabı + `app`, `agent` |
+| `POST /agent/ask` | `{question, conversationId?, appId?, clarification?, action?, suggestions?, debug?, summarize?, maxRows?}` → resolver'ın cevabı + `app`, `agent` |
 | `POST /agent/ask/stream` | Aynısı, SSE: ajan olayları (`stage`, `call`, `app`) + resolver olayları (`source:"resolver"`), sonda `result` / `error` |
 | `POST /agent/ask/reset` | `{conversationId}` oturumu sil |
 | `POST /agent/tools/find_app` | `{question, limit?}` → puanlı adaylar ve eşleşen kelimeler (araç olarak da kullanılabilir) |
@@ -77,8 +77,15 @@ Yanıt durumları: resolver'ınkiler (`answered`, `clarify`, `rejected`, …) ve
 - `no_app`: hiçbir uygulama eşleşmedi (`agent.noAppAnswer`).
 
 Her yanıtta `app: {id, title, reason, detail}` ve `agent: {plan.steps, candidates, steps}` bulunur.
-`reason`: `explicit` (appId verildi) · `user_choice` · `context` (oturumdaki uygulama) · `score` · `preferred` (Ana_App) · `llm` · `only_app`.
+`reason`: `explicit` (appId verildi) · `suggestion` (devam önerisi) · `user_choice` · `context` (oturumdaki uygulama) · `score` · `preferred` (Ana_App) · `llm` · `only_app`.
 Uygulama değiştiyse `appSwitched:true` ve `note` döner.
+
+## Devam önerileri
+
+Resolver yanıtındaki `turnId` ve `suggestions` olduğu gibi döner. Düğmeye basılınca istemci `action: {turnId, suggestionId}` ile
+yanıttaki `app.id`'yi `appId` olarak gönderir. Ajan uygulama seçmez ve LLM çağırmaz; kullanıcının erişimini denetleyip isteği aynı
+uygulamaya ve aynı resolver konuşmasına iletir. `appId` gelmezse oturumun son uygulaması kullanılır. `suggestions: false` da
+resolver'a iletilir (kullanıcı önerileri kapattı).
 
 ## Uygulama soruları
 
@@ -6569,6 +6576,9 @@ export interface AgentAskRequest {
   debug?: boolean;
   summarize?: boolean;
   maxRows?: number;
+  /** Devam önerisi düğmesi: yanıtı veren uygulamada çalışır, uygulama seçilmez */
+  action?: { turnId: string; suggestionId: string };
+  suggestions?: boolean;
   signal?: AbortSignal;
 }
 
@@ -6593,7 +6603,7 @@ interface Session {
 export interface Route {
   appId: string;
   title: string;
-  /** explicit | user_choice | context | score | only_app | preferred | llm */
+  /** explicit | suggestion | user_choice | context | score | only_app | preferred | llm */
   reason: string;
   detail?: string;
 }
@@ -6713,11 +6723,14 @@ export class AgentService {
       let route: Route | undefined;
       let candidates: SearchResult[] = [];
 
-      if (req.appId) {
+      // öneri bir yanıta aittir: appId gelmediyse oturumun son uygulaması (LLM'li uygulama seçimi hiç çalışmaz)
+      const appId = req.appId ?? (req.action ? s.appId : undefined);
+      if (req.action && !appId) throw new ToolError('SUGGESTION_EXPIRED', 'Bu öneri artık geçerli değil: konuşma yenilenmiş. Sorunuzu yazarak devam edebilirsiniz.');
+      if (appId) {
         const apps = await tool('list_apps', {}, () => this.catalog.listApps(user), (r) => ({ count: r.length }));
-        const e = apps.find((x) => x.appId === req.appId);
-        if (!e) throw new ToolError('APP_NOT_FOUND', `Uygulama bulunamadı veya erişim yok: ${req.appId}`);
-        route = { appId: e.appId, title: e.title, reason: 'explicit' };
+        const e = apps.find((x) => x.appId === appId);
+        if (!e) throw new ToolError('APP_NOT_FOUND', `Uygulama bulunamadı veya erişim yok: ${appId}`);
+        route = { appId: e.appId, title: e.title, reason: req.action ? 'suggestion' : 'explicit' };
       } else if (s.pending) {
         const pick = matchOption(clarification ?? question, s.pending.options);
         if (pick) {
@@ -6771,6 +6784,8 @@ export class AgentService {
         ...(req.debug !== undefined ? { debug: req.debug } : {}),
         ...(req.summarize !== undefined ? { summarize: req.summarize } : {}),
         ...(req.maxRows !== undefined ? { maxRows: req.maxRows } : {}),
+        ...(req.action ? { action: req.action } : {}),
+        ...(req.suggestions !== undefined ? { suggestions: req.suggestions } : {}),
       };
       const res = await tool('ask', input, () => this.resolver.ask(user, input, { signal: ac.signal, onEvent: onEvent ? (e) => emit({ ...e, source: 'resolver' }) : undefined }), (r) => ({
         status: r.status,
@@ -7010,6 +7025,16 @@ function str(v: unknown, name: string): string {
 const optStr = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 const bool = (v: unknown) => (v === undefined ? undefined : v === true || v === 'true' || v === 1 || v === '1');
 
+/** Devam önerisi düğmesi: yalnız kimlikler */
+function parseAction(v: unknown): AgentAskRequest['action'] {
+  if (v === undefined || v === null || v === '') return undefined;
+  const a = v as Record<string, unknown>;
+  const turnId = optStr(a.turnId);
+  const suggestionId = optStr(a.suggestionId);
+  if (!turnId || !suggestionId) throw new ToolError('INVALID_PARAM', "'action' {turnId, suggestionId} olmalı.");
+  return { turnId, suggestionId };
+}
+
 /**
  * Ajan uçları:
  *  POST /agent/ask, POST /agent/ask/stream (SSE)   soru → uygulama seçimi → resolver ask
@@ -7039,6 +7064,8 @@ export class AgentController {
       clarification: optStr(b.clarification),
       debug: bool(b.debug),
       summarize: bool(b.summarize),
+      action: parseAction(b.action),
+      suggestions: bool(b.suggestions),
       maxRows: typeof b.maxRows === 'number' ? b.maxRows : b.maxRows ? Number(b.maxRows) : undefined,
     };
   }
@@ -8622,6 +8649,10 @@ export interface AskInput {
   debug?: boolean;
   summarize?: boolean;
   maxRows?: number;
+  /** Devam önerisi düğmesi: resolver'ın yanıtındaki kimlikler, olduğu gibi iletilir */
+  action?: { turnId: string; suggestionId: string };
+  /** false: kullanıcı önerileri kapattı */
+  suggestions?: boolean;
 }
 
 /** Resolver'a ajan araçları. Ajan resolver'ı deterministik bir araç gibi kullanır. */
@@ -9404,6 +9435,26 @@ describe('ajan (mock resolver)', () => {
     expect(e).toMatchObject({ ok: false, error: { code: 'APP_NOT_FOUND' } });
   });
 
+  it('devam önerisi: uygulama seçilmez, yanıtı veren uygulamaya ve aynı konuşmaya kimlikler olduğu gibi gider', async () => {
+    const action = { turnId: 't1', suggestionId: 'breakdown' };
+    // etiket başka uygulamayı çağrıştırsa da (kanal/şikayet → demo-talep) öneri demo-olay'da kalır
+    await ask({ question: 'olay sayısı', appId: 'demo-olay', conversationId: 'k9' });
+    const r = await ask({ question: 'mobil kanaldan gelen şikayet sayısı', appId: 'demo-olay', conversationId: 'k9', action, suggestions: true });
+    expect(r.app).toMatchObject({ id: 'demo-olay', reason: 'suggestion' });
+    expect(r.agent.steps.map((x: any) => x.tool)).toEqual(['list_apps', 'ask']);
+    const last = () => resolver.calls.filter((c) => c.op === 'ask').pop()!.input;
+    expect(last()).toMatchObject({ appId: 'demo-olay', conversationId: 'k9~demo-olay', action, suggestions: true });
+    // appId gelmezse oturumun son uygulaması
+    expect((await ask({ question: 'şikayet sayısı', conversationId: 'k9', action })).app.id).toBe('demo-olay');
+    expect(await ask({ question: 'x', conversationId: 'k-yok', action })).toMatchObject({ ok: false, error: { code: 'SUGGESTION_EXPIRED' } });
+    expect(await ask({ question: 'x', conversationId: 'k9', action: { turnId: 't1' } })).toMatchObject({ ok: false, error: { code: 'INVALID_PARAM' } });
+    // erişim yine denetlenir; önerileri kapatma bilgisi iletilir
+    expect(await ask({ question: 'x', appId: 'demo-ik', action })).toMatchObject({ ok: false, error: { code: 'APP_NOT_FOUND' } });
+    await ask({ question: 'olay sayısı', appId: 'demo-olay', conversationId: 'k9', suggestions: false });
+    expect(last()).toMatchObject({ suggestions: false });
+    expect(last()).not.toHaveProperty('action');
+  });
+
   it('özelliksiz uygulama (QMC boş) alan/değerlerle bulunur; find_app ve özet uçları', async () => {
     const f = await request(app.getHttpServer()).post('/agent/tools/find_app').send({ question: 'bireysel segment son gün bakiyesi' }).then((x) => x.body);
     expect(f.candidates[0].appId).toBe('demo-finans');
@@ -10098,4 +10149,3 @@ export function withoutTables(answer: string): string {
 }
 
 <<<<<<<<<< BUNDLE END: src/agent/fact-check.ts >>>>>>>>>>
-
