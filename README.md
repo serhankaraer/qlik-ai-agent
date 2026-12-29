@@ -33,7 +33,7 @@ dağıtımda default.json ezilse de korunur).
 
 | Uç | Açıklama |
 |---|---|
-| `POST /agent/ask` | `{question, conversationId?, appId?, clarification?, debug?, summarize?, maxRows?}` → resolver'ın cevabı + `app`, `agent` |
+| `POST /agent/ask` | `{question, conversationId?, appId?, clarification?, action?, suggestions?, debug?, summarize?, maxRows?}` → resolver'ın cevabı + `app`, `agent` |
 | `POST /agent/ask/stream` | Aynısı, SSE: ajan olayları (`stage`, `call`, `app`) + resolver olayları (`source:"resolver"`), sonda `result` / `error` |
 | `POST /agent/ask/reset` | `{conversationId}` oturumu sil |
 | `POST /agent/tools/find_app` | `{question, limit?}` → puanlı adaylar ve eşleşen kelimeler (araç olarak da kullanılabilir) |
@@ -49,8 +49,15 @@ Yanıt durumları: resolver'ınkiler (`answered`, `clarify`, `rejected`, …) ve
 - `no_app`: hiçbir uygulama eşleşmedi (`agent.noAppAnswer`).
 
 Her yanıtta `app: {id, title, reason, detail}` ve `agent: {plan.steps, candidates, steps}` bulunur.
-`reason`: `explicit` (appId verildi) · `user_choice` · `context` (oturumdaki uygulama) · `score` · `preferred` (Ana_App) · `llm` · `only_app`.
+`reason`: `explicit` (appId verildi) · `suggestion` (devam önerisi) · `user_choice` · `context` (oturumdaki uygulama) · `score` · `preferred` (Ana_App) · `llm` · `only_app`.
 Uygulama değiştiyse `appSwitched:true` ve `note` döner.
+
+## Devam önerileri
+
+Resolver yanıtındaki `turnId` ve `suggestions` olduğu gibi döner. Düğmeye basılınca istemci `action: {turnId, suggestionId}` ile
+yanıttaki `app.id`'yi `appId` olarak gönderir. Ajan uygulama seçmez ve LLM çağırmaz; kullanıcının erişimini denetleyip isteği aynı
+uygulamaya ve aynı resolver konuşmasına iletir. `appId` gelmezse oturumun son uygulaması kullanılır. `suggestions: false` da
+resolver'a iletilir (kullanıcı önerileri kapattı).
 
 ## Uygulama soruları
 
